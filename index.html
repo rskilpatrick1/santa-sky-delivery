@@ -1,0 +1,2613 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Santa's Sky Delivery</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1a33;
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif; color: #fff; }
+  canvas { display: block; }
+  .hud { position: fixed; pointer-events: none; }
+
+  /* Present tray: one slot per house, top left */
+  #tray { top: 14px; left: 14px; background: rgba(10, 20, 45, .65); padding: 10px 12px; border-radius: 14px; }
+  #tray .label { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; opacity: .8; margin-bottom: 6px; }
+  #slots { display: flex; gap: 8px; }
+  .slot { width: 34px; height: 34px; border-radius: 8px; border: 3px dashed currentColor; opacity: .45;
+    box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: bold; color: #fff; }
+  .slot.carried { opacity: 1; border-style: solid; background: currentColor; animation: pop .35s; }
+  .slot.done { opacity: 1; border-style: solid; background: currentColor; }
+  .slot.done::after { content: "\2713"; color: #fff; text-shadow: 0 1px 3px #000; }
+  @keyframes pop { 50% { transform: scale(1.3); } }
+
+  #levelName { top: 14px; right: 14px; background: rgba(10, 20, 45, .65); padding: 10px 14px;
+    border-radius: 14px; font-size: 18px; }
+
+  /* Music and sound switches, under the level name. Clickable, or use N and M. */
+  #audioBtns { top: 62px; right: 14px; display: flex; gap: 8px; pointer-events: auto; z-index: 5; }
+  .chip { background: rgba(10, 20, 45, .65); padding: 6px 10px; border-radius: 10px; font-size: 14px;
+    cursor: pointer; user-select: none; }
+  .chip.off { opacity: .5; text-decoration: line-through; }
+  .chip kbd { font-family: inherit; background: rgba(255, 255, 255, .2); border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+
+  /* Message near the bottom when Santa is over a house */
+  #prompt { bottom: 150px; left: 50%; transform: translateX(-50%); font-size: 26px; font-weight: bold;
+    text-shadow: 0 2px 6px #000; white-space: nowrap; }
+
+  /* Compass at bottom center: the arrow points to the next thing to do */
+  #compass { bottom: 18px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #dial { width: 84px; height: 84px; margin: 0 auto; border-radius: 50%;
+    background: rgba(10, 20, 45, .65); border: 3px solid rgba(255, 255, 255, .5); }
+  #arrow { display: block; transition: transform .08s linear; }
+  #dial { position: relative; }
+  /* Rudolph's nose, blinking in the dial while there's nothing to point at yet */
+  #dialNose { display: none; position: absolute; left: 50%; top: 50%; width: 26px; height: 26px;
+    margin: -13px 0 0 -13px; border-radius: 50%; background: #ff3b3b;
+    box-shadow: 0 0 14px 6px rgba(255, 60, 60, .7); animation: blink 1.2s infinite; }
+  #hint { margin-top: 6px; font-size: 18px; font-weight: bold; text-shadow: 0 2px 4px #000; white-space: nowrap; }
+
+  /* Short pop-up messages ("Got the red present!") */
+  #toast { top: 80px; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: bold;
+    background: rgba(10, 20, 45, .75); padding: 8px 18px; border-radius: 12px; opacity: 0;
+    transition: opacity .3s; white-space: nowrap; }
+
+  /* Title and win screens */
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(5, 12, 30, .55); }
+  #card { background: rgba(14, 30, 64, .92); border: 3px solid #ffd54f; border-radius: 22px;
+    padding: 28px 36px; max-width: 520px; text-align: center; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
+  #card h1 { margin: 0 0 10px; font-size: 40px; color: #ffd54f; }
+  #card p { font-size: 18px; line-height: 1.45; margin: 10px 0; }
+  #card table { margin: 14px auto; font-size: 17px; border-spacing: 12px 6px; }
+  #card td:first-child { text-align: right; color: #ffd54f; font-weight: bold; }
+  #card td:last-child { text-align: left; }
+  .go { margin-top: 16px; font-size: 22px; font-weight: bold; animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+</style>
+</head>
+<body>
+
+<div id="tray" class="hud"><div class="label">Presents</div><div id="slots"></div></div>
+<div id="levelName" class="hud"></div>
+<div id="audioBtns" class="hud"><div id="musicBtn" class="chip"></div><div id="soundBtn" class="chip"></div></div>
+<div id="prompt" class="hud"></div>
+<div id="toast" class="hud"></div>
+<div id="compass" class="hud">
+  <div id="dial">
+    <svg id="arrow" viewBox="-42 -42 84 84" width="84" height="84">
+      <polygon id="arrowFill" points="0,-32 18,12 0,3 -18,12" fill="#ffd54f" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+    </svg>
+    <div id="dialNose"></div>
+  </div>
+  <div id="hint"></div>
+</div>
+<div id="overlay"><div id="card"></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ============================================================================
+// SETTINGS
+// Every number that changes how the game feels lives here, so tuning means
+// editing one line instead of hunting through the code.
+// ============================================================================
+const SPEED = 24;          // normal flying speed (world units per second)
+const SLOW_SPEED = 11;     // speed near a house you can deliver to, so a kid has time to press Space
+const TURN_RATE = 1.7;     // how fast the sleigh turns (radians per second)
+const CLIMB_RATE = 14;     // how fast the sleigh climbs or dives
+// Heights are measured ABOVE THE GROUND, because the ground has hills now.
+// Lowest the sleigh flies above the ground. Higher than any chimney (13.4) with room
+// to spare even for a house on a slope, so there's nothing to crash into.
+const CLEARANCE = 18;
+const MAX_CLEARANCE = 48;  // highest it can fly above the ground
+const PICKUP_R = 7.5;      // how close you must fly to a present to catch it
+// How close (sideways) to a chimney for Space to work. The "Press SPACE" message
+// uses this same number, so the game never says "press it" when pressing won't work.
+const DROP_R = 14;
+const SLOW_R = 24;         // when the sleigh starts slowing down near a house
+const WORLD_R = 230;       // fly past this and the reindeer turn back toward the village
+const CHIMNEY_TOP = 13.4;
+
+const MUSIC_VOL = 0.35;    // carols
+const SFX_VOL = 0.6;       // everything else
+
+// Each present color, used for the present, the house wreath, roof lights and the HUD.
+const COLORS = {
+  red:    { hex: 0xe53935, css: '#ff5a52' },
+  blue:   { hex: 0x1e88e5, css: '#4aa8ff' },
+  green:  { hex: 0x43a047, css: '#5fd068' },
+  gold:   { hex: 0xffb300, css: '#ffc93c' },
+  purple: { hex: 0x8e24aa, css: '#c65ee0' },
+  orange: { hex: 0xf57c00, css: '#ff8a1f' },
+  pink:   { hex: 0xec407a, css: '#ff7eb6' },
+};
+const WALL_COLORS = [0xe8d9b5, 0xc9a27e, 0xb0bec5, 0xd7ccc8, 0xa1887f];
+
+// LEVELS are plain data. Adding a level means adding one more object to this list.
+//   start, presents: y is height ABOVE THE GROUND at that spot
+//   hills:   smooth bumps in the ground, each { x, z, r: how wide, h: how tall }
+//   rolling: gentle up-and-down added everywhere (0 = flat)
+//   wind:    which way the snow blows; drift: how far presents wander on the wind
+//   intro:   the first message the kids see
+const LEVELS = [
+  {
+    name: 'Snowy Village',
+    intro: 'Catch the glowing presents!',
+    seed: 7,
+    hills: [], rolling: 0, wind: { x: 0, z: 0 }, drift: 0,
+    start: { x: 0, y: 30, z: 185, yaw: 0 },
+    houses: [
+      { color: 'red',    x: -40, z: -30, rot: 0.3 },
+      { color: 'blue',   x: 45,  z: -60, rot: -0.5 },
+      { color: 'green',  x: 70,  z: 20,  rot: 1.2 },
+      { color: 'gold',   x: -70, z: 40,  rot: -1.0 },
+      { color: 'purple', x: 10,  z: 70,  rot: 2.6 },
+    ],
+    presents: [
+      { color: 'red',    x: 120,  y: 30, z: -110 },
+      { color: 'blue',   x: -130, y: 22, z: -60 },
+      { color: 'green',  x: -20,  y: 38, z: -160 },
+      { color: 'gold',   x: 150,  y: 26, z: 90 },
+      { color: 'purple', x: -110, y: 34, z: 130 },
+    ],
+  },
+  {
+    // New idea: presents drift on the wind, so catching them is a little chase.
+    name: 'Windy Hills',
+    intro: 'Windy tonight! The presents are blowing around.',
+    seed: 21,
+    hills: [
+      { x: -70,  z: -50,  r: 45, h: 30 },
+      { x: 80,   z: -80,  r: 40, h: 24 },
+      { x: 100,  z: 70,   r: 55, h: 34 },
+      { x: -100, z: 90,   r: 45, h: 22 },
+      { x: 10,   z: 150,  r: 40, h: 18 },
+      { x: -170, z: -140, r: 60, h: 40 },
+      { x: 180,  z: -10,  r: 50, h: 28 },
+      { x: 20,   z: -170, r: 50, h: 26 },
+    ],
+    rolling: 6,
+    wind: { x: 7, z: 2 },
+    drift: 18,
+    start: { x: 0, y: 22, z: 205, yaw: 0 },
+    // Most houses sit right on top of a hill, where the ground is flat.
+    houses: [
+      { color: 'red',    x: -70,  z: -50, rot: 0.2 },
+      { color: 'blue',   x: 80,   z: -80, rot: -0.6 },
+      { color: 'green',  x: 100,  z: 70,  rot: 1.0 },
+      { color: 'gold',   x: -100, z: 90,  rot: -1.2 },
+      { color: 'purple', x: 30,   z: 10,  rot: 2.4 },
+      { color: 'orange', x: -40,  z: 40,  rot: 0.8 },
+      { color: 'pink',   x: 10,   z: 150, rot: 3.0 },
+    ],
+    presents: [
+      { color: 'red',    x: 130,  y: 22, z: -130 },
+      { color: 'blue',   x: -150, y: 26, z: -40 },
+      { color: 'green',  x: -20,  y: 30, z: -110 },
+      { color: 'gold',   x: 150,  y: 24, z: 105 },
+      { color: 'purple', x: -130, y: 28, z: 140 },
+      { color: 'orange', x: 90,   y: 25, z: 170 },
+      { color: 'pink',   x: -185, y: 23, z: 30 },
+    ],
+  },
+  {
+    // New idea: tall towers to steer around. Bumping one just bounces you off.
+    name: 'Rooftop Town',
+    intro: 'Rooftop Town! Steer around the tall towers.',
+    seed: 33,
+    hills: [], rolling: 2,
+    wind: { x: 2, z: -1 },
+    drift: 8,                                  // a light breeze: presents barely wander
+    trees: 90,                                 // it's a town, so fewer trees
+    tree: { x: 45, z: 45 },                    // the clock tower takes the middle
+    start: { x: 0, y: 22, z: 210, yaw: 0 },
+    // h = how tall. All are taller than the sleigh can fly, so you go around.
+    towers: [
+      { type: 'clock',   x: 0,    z: 0,   h: 78 },
+      { type: 'steeple', x: 40,   z: -20, h: 76 },
+      { type: 'steeple', x: -50,  z: 10,  h: 72 },
+      { type: 'steeple', x: -110, z: 120, h: 74 },
+      { type: 'turret',  x: 60,   z: 80,  h: 74, roof: 0x1565c0 },
+      { type: 'turret',  x: -70,  z: -90, h: 74, roof: 0xb71c1c },
+      { type: 'turret',  x: 110,  z: -30, h: 74, roof: 0x2e7d32 },
+      { type: 'turret',  x: 10,   z: -60, h: 74, roof: 0x6a1b9a },
+      // These four sit on routes from a present to its house that were otherwise wide open.
+      { type: 'turret',  x: 30,   z: -81, h: 74, roof: 0xe65100 },
+      { type: 'steeple', x: 72,   z: -44, h: 74 },
+      { type: 'turret',  x: -43,  z: 127, h: 74, roof: 0x00838f },
+      { type: 'steeple', x: -140, z: 38,  h: 72 },
+    ],
+    houses: [
+      { color: 'red',    x: -60, z: -40,  rot: 0.4 },
+      { color: 'blue',   x: 60,  z: -70,  rot: -0.3 },
+      { color: 'green',  x: 95,  z: 30,   rot: 1.4 },
+      { color: 'gold',   x: -95, z: 50,   rot: -0.9 },
+      { color: 'purple', x: 25,  z: 95,   rot: 2.8 },
+      { color: 'orange', x: -30, z: -115, rot: 0.1 },
+      { color: 'pink',   x: -20, z: 40,   rot: 2.0 },
+    ],
+    presents: [
+      { color: 'red',    x: 140,  y: 24, z: -130 },
+      { color: 'blue',   x: -150, y: 26, z: -50 },
+      { color: 'green',  x: 30,   y: 30, z: -180 },
+      { color: 'gold',   x: 165,  y: 24, z: 95 },
+      { color: 'purple', x: -125, y: 28, z: 165 },
+      { color: 'orange', x: 100,  y: 25, z: 165 },
+      { color: 'pink',   x: -185, y: 22, z: 40 },
+    ],
+  },
+  {
+    // New idea: a snowstorm. Fog hides the presents, and Rudolph's glowing nose
+    // finds them. The arrow only points to presents Rudolph has found.
+    name: 'Snowstorm Night',
+    intro: 'Snowstorm! Steer Rudolph\'s nose around to find the presents.',
+    seed: 47,
+    storm: true,                                // thick fog, no stars, Rudolph's beam on
+    hills: [
+      { x: -90, z: -70,  r: 50, h: 26 },
+      { x: 90,  z: 60,   r: 55, h: 30 },
+      { x: -60, z: 110,  r: 45, h: 20 },
+      { x: 120, z: -100, r: 45, h: 22 },
+    ],
+    rolling: 5,
+    wind: { x: -9, z: 4 },                      // strong wind: the snow streaks sideways
+    snowFall: 12,                               // and falls fast (calm levels: 4)
+    drift: 6,
+    start: { x: 0, y: 22, z: 210, yaw: 0 },
+    // Every present is on the far side of the village from its house, so each
+    // delivery is a trip through the storm.
+    houses: [
+      { color: 'red',    x: -90,  z: -70,  rot: 0.5 },
+      { color: 'blue',   x: 90,   z: 60,   rot: -0.8 },
+      { color: 'green',  x: -60,  z: 110,  rot: 1.1 },
+      { color: 'gold',   x: 120,  z: -100, rot: -0.4 },
+      { color: 'purple', x: 20,   z: -20,  rot: 2.2 },
+      { color: 'orange', x: -120, z: 20,   rot: 0.9 },
+      { color: 'pink',   x: 60,   z: 135,  rot: 2.9 },
+    ],
+    presents: [
+      { color: 'red',    x: 160,  y: 24, z: 110 },
+      { color: 'blue',   x: -170, y: 26, z: -90 },
+      { color: 'green',  x: 40,   y: 30, z: -190 },
+      { color: 'gold',   x: -140, y: 24, z: 150 },
+      { color: 'purple', x: 190,  y: 25, z: -40 },
+      { color: 'orange', x: 90,   y: 26, z: 185 },
+      { color: 'pink',   x: -60,  y: 28, z: -170 },
+    ],
+  },
+  {
+    // The finale. New idea: elves toss the presents up from the ground and catch
+    // them again, so each present goes up and down. Catch it in the air.
+    name: 'North Pole',
+    intro: 'The North Pole! Catch the presents the elves toss up.',
+    seed: 59,
+    toss: true,                                 // presents are juggled by elves
+    aurora: true,                               // northern lights in the sky
+    workshop: { x: 0, z: 0 },
+    hills: [], rolling: 3,
+    wind: { x: 1, z: 0 },
+    drift: 0,
+    trees: 110,
+    tree: { x: 0, z: 40 },
+    start: { x: 0, y: 22, z: 210, yaw: 0 },
+    // Seven elves stand in a ring around the workshop. Each cottage is on the far
+    // side of the village from the elf with its present.
+    // For tossed presents, y = the top of the toss (above the ground).
+    presents: [
+      { color: 'red',    x: 0,   y: 28, z: -75 },
+      { color: 'blue',   x: 59,  y: 30, z: -47 },
+      { color: 'green',  x: 73,  y: 27, z: 17 },
+      { color: 'gold',   x: 33,  y: 31, z: 68 },
+      { color: 'purple', x: -33, y: 28, z: 68 },
+      { color: 'orange', x: -73, y: 30, z: 17 },
+      { color: 'pink',   x: -59, y: 27, z: -47 },
+    ],
+    houses: [
+      { color: 'red',    x: 0,    z: 165,  rot: 0 },
+      { color: 'blue',   x: -130, z: 103,  rot: -0.9 },
+      { color: 'green',  x: -160, z: -37,  rot: -1.8 },
+      { color: 'gold',   x: -73,  z: -150, rot: 2.7 },
+      { color: 'purple', x: 73,   z: -150, rot: -2.7 },
+      { color: 'orange', x: 160,  z: -37,  rot: 1.8 },
+      { color: 'pink',   x: 130,  z: 103,  rot: 0.9 },
+    ],
+  },
+];
+
+// How an elf juggles: the present flies up for TOSS_AIR seconds (a smooth arc,
+// slow near the top), then rests in the elf's hands for TOSS_REST seconds.
+const TOSS_AIR = 5, TOSS_REST = 1;
+const TOSS_HANDS = 4;      // height of the elf's hands above the ground
+const TOSS_CATCH_R = 9;    // how close sideways to catch a tossed present
+const TOSS_CATCH_H = 10;   // and how close up or down
+
+// The snowstorm (Level 4). Fog is measured from the camera, which sits about
+// 24 units behind Santa, so FOG_NEAR must be bigger than that or Santa himself
+// would be blurry.
+// sky/moon = brightness of the two main lights. The storm is darker, which also
+// lets the red pool of Rudolph's light show up on the snow.
+const STORM = { color: 0x232d42, fogNear: 30, fogFar: 140, sky: 0.45, moon: 0.2 };
+const CLEAR_NIGHT = { color: 0x0b1a33, fogNear: 90, fogFar: 420, sky: 0.75, moon: 0.6 };
+// Rudolph's nose "finds" a present when it's inside this cone in front of him,
+// or close enough to see anyway. Found presents shine through the fog.
+const SPOT_RANGE = 170;    // how far the nose can see (further than the fog!)
+const SPOT_ANGLE = 0.42;   // half-width of the cone, in radians (about 24 degrees each side)
+const SPOT_NEAR = 45;      // anything this close is found, whichever way you face
+const SNIFF_AFTER = 8;     // seconds of searching before Rudolph sniffs out the nearest present
+
+// ============================================================================
+// THREE.JS SETUP: renderer, scene, camera, lights
+// ============================================================================
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1a33);
+scene.fog = new THREE.Fog(0x0b1a33, 90, 420);   // far things fade into the night
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 1500);
+
+// Night lighting, kept bright enough that a kid can actually see everything.
+const skyLight = new THREE.HemisphereLight(0x9fb4ff, 0x2a3b66, 0.75);
+scene.add(skyLight);
+const moonLight = new THREE.DirectionalLight(0xcfe0ff, 0.6);
+moonLight.position.set(-100, 150, -80);
+scene.add(moonLight);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ============================================================================
+// BUILDING BLOCKS
+// Shapes are made once and reused (scaled) everywhere. Materials are cached by
+// color. Sharing means the game never piles up thousands of copies, and
+// marking them "shared" tells the clean-up code not to throw them away.
+// ============================================================================
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const UNIT_SPHERE = new THREE.SphereGeometry(1, 16, 12);
+const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 14);
+const UNIT_CONE = new THREE.ConeGeometry(1, 1, 14);
+const BOW_GEO = new THREE.TorusGeometry(0.28, 0.1, 6, 12);
+const WREATH_GEO = new THREE.TorusGeometry(1.2, 0.42, 8, 20);
+const RING_GEO = new THREE.TorusGeometry(2.4, 0.35, 8, 28);
+const BEACON_GEO = new THREE.CylinderGeometry(1.6, 1.6, 60, 16, 1, true);
+const PYRAMID = new THREE.ConeGeometry(1, 1, 4);   // a cone with 4 sides is a pyramid (tower roofs, spires)
+PYRAMID.rotateY(Math.PI / 4);                      // turn it so its flat sides line up with square towers
+const UNIT_PLANE = new THREE.PlaneGeometry(1, 1);
+[UNIT_BOX, UNIT_SPHERE, UNIT_CYL, UNIT_CONE, BOW_GEO, WREATH_GEO, RING_GEO, BEACON_GEO, PYRAMID, UNIT_PLANE]
+  .forEach(g => { g.userData.shared = true; });
+
+// The clock-tower face, drawn once on a canvas. It's nearly midnight on Christmas Eve.
+const CLOCK_TEX = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff4d6';
+  g.beginPath(); g.arc(64, 64, 60, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#3e2723'; g.lineWidth = 6; g.stroke();
+  g.lineCap = 'round';
+  for (let i = 0; i < 12; i++) {           // hour marks
+    const a = i / 12 * Math.PI * 2;
+    g.lineWidth = i % 3 === 0 ? 6 : 3;
+    g.beginPath();
+    g.moveTo(64 + Math.sin(a) * 44, 64 - Math.cos(a) * 44);
+    g.lineTo(64 + Math.sin(a) * 54, 64 - Math.cos(a) * 54);
+    g.stroke();
+  }
+  const hand = (angle, len, width) => {
+    g.lineWidth = width;
+    g.beginPath(); g.moveTo(64, 64);
+    g.lineTo(64 + Math.sin(angle) * len, 64 - Math.cos(angle) * len);
+    g.stroke();
+  };
+  hand(-0.06, 30, 7);    // hour hand, just before 12
+  hand(-0.21, 46, 4);    // minute hand at 11:58
+  return new THREE.CanvasTexture(c);
+})();
+
+const matCache = {};
+// glow > 0 makes the material give off its own light (for bulbs, presents, windows).
+function mat(color, glow = 0) {
+  const key = color + ':' + glow;
+  if (!matCache[key]) {
+    const m = new THREE.MeshLambertMaterial({ color });
+    if (glow) m.emissive = new THREE.Color(color).multiplyScalar(glow);
+    m.userData.shared = true;
+    matCache[key] = m;
+  }
+  return matCache[key];
+}
+
+function box(w, h, d, material) {
+  const m = new THREE.Mesh(UNIT_BOX, material);
+  m.scale.set(w, h, d);
+  return m;
+}
+function ball(r, material) {
+  const m = new THREE.Mesh(UNIT_SPHERE, material);
+  m.scale.setScalar(r);
+  return m;
+}
+function cyl(r, h, material) {
+  const m = new THREE.Mesh(UNIT_CYL, material);
+  m.scale.set(r, h, r);
+  return m;
+}
+function cone(r, h, material) {
+  const m = new THREE.Mesh(UNIT_CONE, material);
+  m.scale.set(r, h, r);
+  return m;
+}
+
+// A soft round glow, drawn once on a small canvas and used for every halo.
+const GLOW_TEX = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+function halo(color, size, opacity = 0.8) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: GLOW_TEX, color, transparent: true, opacity,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  s.scale.setScalar(size);
+  return s;
+}
+
+// A random-number generator that gives the same numbers every time for the
+// same seed. That way the trees land in the same spots on every play.
+function seededRandom(seed) {
+  return function () {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ============================================================================
+// THE SKY AND GROUND (built once, the same for every level)
+// ============================================================================
+// Stars, moon and mountains, kept in a list so the snowstorm can hide them.
+const skyThings = [];
+function buildSky() {
+  // Stars: dots on a giant dome. fog:false keeps them bright through the fog.
+  const pts = [];
+  for (let i = 0; i < 1400; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const up = 0.08 + Math.random() * 0.9;
+    const r = 700;
+    pts.push(Math.cos(a) * r * Math.cos(up), Math.sin(up) * r, Math.sin(a) * r * Math.cos(up));
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+    color: 0xffffff, size: 2, sizeAttenuation: false, fog: false }));
+  scene.add(stars);
+  skyThings.push(stars);
+
+  // Crescent moon: paint a full disc on a canvas, then erase a slightly shifted
+  // disc out of it. What's left is a crescent. A Sprite always faces the camera,
+  // so the flat picture never shows its edge.
+  const moonCanvas = document.createElement('canvas');
+  moonCanvas.width = moonCanvas.height = 256;
+  const mc = moonCanvas.getContext('2d');
+  mc.fillStyle = '#fff6d5';
+  mc.beginPath(); mc.arc(128, 128, 100, 0, Math.PI * 2); mc.fill();
+  mc.globalCompositeOperation = 'destination-out';   // "erase" mode
+  mc.beginPath(); mc.arc(172, 104, 90, 0, Math.PI * 2); mc.fill();
+  const moon = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(moonCanvas), fog: false, transparent: true }));
+  moon.scale.setScalar(120);
+  moon.position.set(-300, 195, -520);
+  moon.renderOrder = 1;   // draw after its glow, so the glow sits behind it
+  scene.add(moon);
+  const moonGlow = halo(0xfff2c0, 150, 0.35);
+  moonGlow.material.fog = false;
+  moonGlow.position.copy(moon.position);
+  scene.add(moonGlow);
+  skyThings.push(moon, moonGlow);
+
+  // (The snowy ground is built per level in buildLevel, since some levels have hills.)
+
+  // Far-off mountains so the edge of the world isn't a flat line.
+  const mountainMat = new THREE.MeshBasicMaterial({ color: 0x24375c, fog: false });
+  // polygonOffset is a second safety net: it tells the card to treat the cap as a
+  // hair closer to the camera than it really is.
+  const capMat = new THREE.MeshBasicMaterial({ color: 0x8fa3c8, fog: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + Math.random() * 0.2;
+    const r = 480 + Math.random() * 60;
+    const h = 70 + Math.random() * 70;
+    const m = new THREE.Mesh(UNIT_CONE, mountainMat);
+    m.scale.set(70 + Math.random() * 40, h, 70 + Math.random() * 40);
+    m.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r);
+    scene.add(m);
+    skyThings.push(m);
+    // The snow cap is a cone with the same slope as the mountain, nudged up so it
+    // sits slightly OUTSIDE the mountain everywhere. If the two surfaces line up
+    // exactly, the graphics card can't tell which is in front and they flicker
+    // ("z-fighting"). Cap: from 68% of the height to 3% above the peak.
+    const cap = new THREE.Mesh(UNIT_CONE, capMat);
+    cap.scale.set(m.scale.x * 0.35, h * 0.35, m.scale.z * 0.35);
+    cap.position.set(m.position.x, h * 0.855, m.position.z);
+    scene.add(cap);
+    skyThings.push(cap);
+  }
+}
+buildSky();
+
+// Falling snow: 2000 flakes in a box that follows the camera. A flake that
+// leaves the box wraps around to the other side, so the snow never runs out.
+const SNOW_N = 2000, SNOW_BOX = 160;
+const snowPos = new Float32Array(SNOW_N * 3);
+for (let i = 0; i < SNOW_N * 3; i++) snowPos[i] = (Math.random() - 0.5) * SNOW_BOX;
+const snowGeo = new THREE.BufferGeometry();
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+const snowMat = new THREE.PointsMaterial({
+  // The glow texture makes each flake a soft dot; without it, points draw as squares.
+  color: 0xffffff, size: 0.8, map: GLOW_TEX, transparent: true, opacity: 0.9, depthWrite: false });
+scene.add(new THREE.Points(snowGeo, snowMat));
+
+function updateSnow(dt) {
+  const c = camera.position, half = SNOW_BOX / 2;
+  const wind = LEVELS[levelIndex].wind;   // on windy levels the snow blows sideways
+  const fall = LEVELS[levelIndex].snowFall || 4;
+  for (let i = 0; i < SNOW_N; i++) {
+    const k = i * 3;
+    snowPos[k + 1] -= fall * dt;
+    snowPos[k] += (Math.sin(clockT + i) * 0.6 + wind.x) * dt;
+    snowPos[k + 2] += wind.z * dt;
+    // wrap each axis around the camera
+    for (let a = 0; a < 3; a++) {
+      const centre = a === 1 ? c.y - 10 : (a === 0 ? c.x : c.z);
+      const d = snowPos[k + a] - centre;
+      if (d > half) snowPos[k + a] -= SNOW_BOX;
+      else if (d < -half) snowPos[k + a] += SNOW_BOX;
+    }
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+}
+
+const BEAM_LEN = 75;   // how long Rudolph's visible beam is (Level 4)
+
+// ============================================================================
+// MODELS: house, present, tree, reindeer, sleigh
+// Every model is built facing -z (forward), out of simple shapes.
+// ============================================================================
+function makeHouse(def, i) {
+  const g = new THREE.Group();
+  const W = 12, D = 10, H = 7;
+  const c = COLORS[def.color];
+
+  // The walls reach 6 units BELOW the house's floor, like a foundation. On a
+  // slope, that hides the gap that would otherwise show under the low side.
+  const walls = box(W, H + 6, D, mat(WALL_COLORS[i % WALL_COLORS.length]));
+  walls.position.y = (H - 6) / 2;
+  g.add(walls);
+
+  // The roof is a triangle pushed out into a long prism, covered in snow.
+  const shape = new THREE.Shape();
+  shape.moveTo(-W / 2 - 0.8, 0);
+  shape.lineTo(W / 2 + 0.8, 0);
+  shape.lineTo(0, 5.2);
+  shape.closePath();
+  const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: D + 1.2, bevelEnabled: false });
+  roofGeo.translate(0, 0, -(D + 1.2) / 2);
+  const roof = new THREE.Mesh(roofGeo, mat(0xf4f8ff));
+  roof.position.y = H;
+  g.add(roof);
+
+  // Chimney, with a snowy cap.
+  const chimney = box(1.8, 4.4, 1.8, mat(0x8d4b3a));
+  chimney.position.set(3, 10.8, -1.5);
+  g.add(chimney);
+  const cap = box(2.3, 0.4, 2.3, mat(0xffffff));
+  cap.position.set(3, 13.2, -1.5);
+  g.add(cap);
+
+  // Door, glowing windows (the house's own material so they can brighten on delivery).
+  const door = box(2.2, 3.6, 0.2, mat(0x6d4c41));
+  door.position.set(-2.5, 1.8, D / 2 + 0.1);
+  g.add(door);
+  const windowMat = new THREE.MeshBasicMaterial({ color: 0xc9953f });
+  [[2.5, 3.8, D / 2 + 0.06, 0], [-W / 2 - 0.06, 3.8, 0, Math.PI / 2], [W / 2 + 0.06, 3.8, 0, Math.PI / 2]]
+    .forEach(([x, y, z, ry]) => {
+      const w = box(2, 1.7, 0.1, windowMat);
+      w.position.set(x, y, z);
+      w.rotation.y = ry;
+      g.add(w);
+    });
+
+  // The big wreath on the front gable, with a bow in the house's color.
+  const wreath = new THREE.Mesh(WREATH_GEO, mat(0x2e7d32));
+  wreath.position.set(0, H + 1.9, (D + 1.2) / 2 + 0.3);
+  g.add(wreath);
+  [-0.5, 0.5].forEach(x => {
+    const bow = ball(0.45, mat(c.hex, 0.5));
+    bow.position.set(x, H + 0.75, (D + 1.2) / 2 + 0.6);
+    g.add(bow);
+  });
+
+  // String lights along both edges of the roof, in the house's color.
+  // These are what you spot from the sky.
+  const bulb = mat(c.hex, 0.9);
+  for (const side of [-1, 1]) {
+    for (let z = -5.6; z <= 5.7; z += 1.4) {
+      const b = ball(0.32, bulb);
+      b.position.set(side * (W / 2 + 0.8), H + 0.1, z);
+      g.add(b);
+    }
+  }
+
+  // The landing ring around the chimney top, and a tall light beam that only
+  // shows while you're carrying this house's present.
+  const ring = new THREE.Mesh(RING_GEO, new THREE.MeshBasicMaterial({ color: c.hex, transparent: true, opacity: 0.4 }));
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(3, CHIMNEY_TOP + 0.3, -1.5);
+  g.add(ring);
+  const beacon = new THREE.Mesh(BEACON_GEO, new THREE.MeshBasicMaterial({
+    color: c.hex, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide }));
+  beacon.position.set(3, CHIMNEY_TOP + 30, -1.5);
+  beacon.visible = false;
+  g.add(beacon);
+
+  // Stand the house on the HIGHEST ground under its corners, so no corner is buried.
+  const floorY = Math.max(...[[0, 0], [-7, -6], [7, -6], [-7, 6], [7, 6]]
+    .map(([dx, dz]) => groundHeight(def.x + dx, def.z + dz)));
+  g.position.set(def.x, floorY, def.z);
+  g.rotation.y = def.rot;
+  g.updateMatrixWorld();
+  const chimneyPos = g.localToWorld(new THREE.Vector3(3, CHIMNEY_TOP, -1.5));
+
+  // state: 'waiting' -> 'falling' (present on its way down) -> 'done'
+  return { def, group: g, chimneyPos, ring, beacon, windowMat, state: 'waiting' };
+}
+
+function makePresentMesh(colorKey, s) {
+  const g = new THREE.Group();
+  g.add(box(s, s, s, mat(COLORS[colorKey].hex, 0.25)));
+  const ribbon = mat(0xfff1c1, 0.3);
+  g.add(box(s * 1.04, s * 1.04, s * 0.2, ribbon));
+  g.add(box(s * 0.2, s * 1.04, s * 1.04, ribbon));
+  for (const side of [-1, 1]) {
+    const loop = new THREE.Mesh(BOW_GEO, ribbon);
+    loop.scale.setScalar(s);
+    loop.position.set(side * s * 0.22, s * 0.62, 0);
+    loop.rotation.z = side * 0.6;
+    g.add(loop);
+  }
+  return g;
+}
+
+function makeTree(scale) {
+  const g = new THREE.Group();
+  const trunk = cyl(0.5, 2, mat(0x5d4037));
+  trunk.position.y = 1;
+  g.add(trunk);
+  const low = cone(3.2, 5, mat(0x1b5e20));
+  low.position.y = 4;
+  g.add(low);
+  const high = cone(2.3, 4, mat(0x2e7d32));
+  high.position.y = 6.8;
+  g.add(high);
+  const snowTip = cone(1.1, 1.8, mat(0xffffff));
+  snowTip.position.y = 8.3;
+  g.add(snowTip);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+// The big decorated tree in the middle of the village.
+function makeVillageTree() {
+  const g = new THREE.Group();
+  const trunk = cyl(0.8, 2, mat(0x5d4037));
+  trunk.position.y = 1;
+  g.add(trunk);
+  [[4.6, 4.5, 3.5], [3.6, 4, 6.5], [2.5, 3.5, 9.2]].forEach(([r, h, y]) => {
+    const tier = cone(r, h, mat(0x1b5e20));
+    tier.position.y = y;
+    g.add(tier);
+  });
+  const keys = Object.keys(COLORS);
+  for (let i = 0; i < 26; i++) {
+    const y = 2.5 + Math.random() * 8;
+    const r = (11.5 - y) * 0.42 + 0.2;
+    const a = Math.random() * Math.PI * 2;
+    const b = ball(0.35, mat(COLORS[keys[i % keys.length]].hex, 1));
+    b.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
+    g.add(b);
+  }
+  const star = ball(0.7, mat(0xffe082, 1.2));
+  star.position.y = 11.6;
+  g.add(star);
+  const glow = halo(0xffe082, 6, 0.9);
+  glow.position.y = 11.6;
+  g.add(glow);
+  return g;
+}
+
+// Towers for Rooftop Town. Every tower is TALLER than the sleigh can fly, so
+// you have to steer around them. `r` is the tower's "bump radius": how close
+// the sleigh can get before it bounces off.
+// Each tower gets its own materials (not the shared cache), because a tower
+// fades see-through when it's between the camera and the sleigh.
+function makeTower(def) {
+  const g = new THREE.Group();
+  const mats = [];
+  const tm = (color, glow) => {
+    const m = new THREE.MeshLambertMaterial({ color, transparent: true });
+    if (glow) m.emissive = new THREE.Color(color).multiplyScalar(glow);
+    mats.push(m);
+    return m;
+  };
+  const H = def.h;
+  const windowMat = tm(0xffc966, 0.9);
+  let r, tipY;
+
+  if (def.type === 'clock') {
+    // Square stone tower, clock faces on all four sides, pointed roof.
+    const w = 12, bodyH = H - 18;
+    const body = box(w, bodyH + 4, w, tm(0xb8aa98));
+    body.position.y = bodyH / 2 - 2;
+    g.add(body);
+    const faceMat = new THREE.MeshBasicMaterial({ map: CLOCK_TEX, transparent: true });
+    mats.push(faceMat);
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      const face = new THREE.Mesh(UNIT_PLANE, faceMat);
+      face.scale.setScalar(8.5);
+      face.position.set(Math.sin(a) * (w / 2 + 0.05), bodyH - 6, Math.cos(a) * (w / 2 + 0.05));
+      face.rotation.y = a;
+      g.add(face);
+      for (const y of [bodyH * 0.3, bodyH * 0.55]) {        // two lit windows per side
+        const win = box(1.6, 2.4, 0.2, windowMat);
+        win.position.set(Math.sin(a) * (w / 2 + 0.06), y, Math.cos(a) * (w / 2 + 0.06));
+        win.rotation.y = a;
+        g.add(win);
+      }
+    }
+    const roof = new THREE.Mesh(PYRAMID, tm(0x37474f));
+    roof.scale.set(w * 0.78, 18, w * 0.78);
+    roof.position.y = bodyH + 9;
+    g.add(roof);
+    r = 8; tipY = H;
+  } else if (def.type === 'steeple') {
+    // A white tower with a tall pointed spire on top.
+    const w = 10, baseH = 32;
+    const base = box(w, baseH + 4, w, tm(0xe8e0d8));
+    base.position.y = baseH / 2 - 2;
+    g.add(base);
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      const bell = box(2.6, 4.5, 0.2, tm(0x3e2723));          // dark belfry opening
+      bell.position.set(Math.sin(a) * (w / 2 + 0.06), baseH - 5, Math.cos(a) * (w / 2 + 0.06));
+      bell.rotation.y = a;
+      g.add(bell);
+      const win = box(1.4, 3, 0.2, windowMat);
+      win.position.set(Math.sin(a) * (w / 2 + 0.06), baseH * 0.45, Math.cos(a) * (w / 2 + 0.06));
+      win.rotation.y = a;
+      g.add(win);
+    }
+    const spire = new THREE.Mesh(PYRAMID, tm(0x455a64));
+    spire.scale.set(w * 0.6, H - baseH, w * 0.6);
+    spire.position.y = baseH + (H - baseH) / 2;
+    g.add(spire);
+    r = 7; tipY = H;
+  } else {
+    // 'turret': a round stone tower with a colorful pointed roof.
+    const R = 5.5, bodyH = H - 16;
+    const body = cyl(R, bodyH + 4, tm(0xa1887f));
+    body.position.y = bodyH / 2 - 2;
+    g.add(body);
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * Math.PI * 2;
+      const win = box(1.3, 2.2, 0.2, windowMat);
+      win.position.set(Math.sin(a) * (R + 0.05), bodyH * (i % 2 ? 0.4 : 0.7), Math.cos(a) * (R + 0.05));
+      win.rotation.y = a;
+      g.add(win);
+    }
+    const roof = cone(7.5, 16, tm(def.roof || 0xb71c1c));
+    roof.position.y = bodyH + 8;
+    g.add(roof);
+    r = 6; tipY = H;
+  }
+
+  // A glowing gold ball on every tip, so towers are easy to spot at night.
+  const ball1 = ball(1.1, mat(0xffd54f, 1));
+  ball1.position.y = tipY + 0.8;
+  g.add(ball1);
+  const glow = halo(0xffd54f, 6, 0.8);
+  glow.position.y = tipY + 0.8;
+  g.add(glow);
+
+  g.position.set(def.x, groundHeight(def.x, def.z), def.z);
+  return { def, group: g, x: def.x, z: def.z, r, top: g.position.y + H, mats, fade: 1 };
+}
+
+// Santa's workshop: a long red building with a snowy roof and glowing windows.
+// It's kept LOWER than the sleigh's lowest height (18), so you fly over it.
+function makeWorkshop() {
+  const g = new THREE.Group();
+  const W = 30, D = 18, H = 8;
+  const walls = box(W, H + 4, D, mat(0xb71c1c));
+  walls.position.y = (H - 4) / 2;
+  g.add(walls);
+  const shape = new THREE.Shape();          // same roof trick as the houses, just bigger
+  shape.moveTo(-D / 2 - 1, 0);
+  shape.lineTo(D / 2 + 1, 0);
+  shape.lineTo(0, 5.5);
+  shape.closePath();
+  const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: W + 1.5, bevelEnabled: false });
+  roofGeo.translate(0, 0, -(W + 1.5) / 2);
+  const roof = new THREE.Mesh(roofGeo, mat(0xf4f8ff));
+  roof.rotation.y = Math.PI / 2;            // run the ridge along the long side
+  roof.position.y = H;
+  g.add(roof);
+  const doors = box(6, 5.5, 0.3, mat(0x6d4c41));
+  doors.position.set(0, 2.75, D / 2 + 0.1);
+  g.add(doors);
+  const winMat = mat(0xffd54f, 0.9);
+  for (const x of [-11, -6, 6, 11]) {
+    const w = box(2.6, 2.4, 0.2, winMat);
+    w.position.set(x, 4.2, D / 2 + 0.08);
+    g.add(w);
+  }
+  const star = ball(1, mat(0xffe082, 1.2));
+  star.position.set(0, H + 6.8, 0);
+  g.add(star);
+  const glow = halo(0xffe082, 9, 0.9);
+  glow.position.copy(star.position);
+  g.add(glow);
+  return g;
+}
+
+// The actual North Pole: a candy-cane striped post with a gold ball on top.
+function makeNorthPole() {
+  const g = new THREE.Group();
+  for (let i = 0; i < 14; i++) {            // 14 stripes, alternating red and white
+    const stripe = cyl(0.7, 1, mat(i % 2 ? 0xffffff : 0xd32f2f));
+    stripe.position.y = i + 0.5;
+    g.add(stripe);
+  }
+  const top = ball(1.2, mat(0xffd54f, 0.8));
+  top.position.y = 15;
+  g.add(top);
+  const glow = halo(0xffd54f, 7, 0.8);
+  glow.position.y = 15;
+  g.add(glow);
+  return g;
+}
+
+// An elf, built facing +z. The arms hang from shoulder "pivots" so they can be
+// swung up to toss a present, or waved when the present has been caught.
+function makeElf(hatColor) {
+  const g = new THREE.Group();
+  const green = mat(0x2e7d32), skin = mat(0xf2c7a5), dark = mat(0x3e2723);
+  for (const side of [-1, 1]) {
+    const leg = box(0.35, 1.2, 0.35, mat(0xd32f2f));
+    leg.position.set(side * 0.35, 0.6, 0);
+    g.add(leg);
+    const shoe = box(0.4, 0.3, 0.7, dark);
+    shoe.position.set(side * 0.35, 0.15, 0.15);
+    g.add(shoe);
+  }
+  const body = cone(1.1, 2.4, green);
+  body.position.y = 2.3;
+  g.add(body);
+  const belt = cyl(0.78, 0.22, dark);
+  belt.position.y = 2.1;
+  g.add(belt);
+  const head = ball(0.65, skin);
+  head.position.y = 3.6;
+  g.add(head);
+  for (const side of [-1, 1]) {
+    const ear = cone(0.18, 0.7, skin);       // pointy elf ears
+    ear.position.set(side * 0.7, 3.7, 0);
+    ear.rotation.z = -side * 1.2;
+    g.add(ear);
+    const eye = ball(0.08, dark);
+    eye.position.set(side * 0.22, 3.75, 0.58);
+    g.add(eye);
+  }
+  const hat = cone(0.6, 1.7, mat(hatColor));
+  hat.position.set(0, 4.65, -0.1);
+  hat.rotation.x = -0.35;                    // a jaunty tilt backward
+  g.add(hat);
+  const pom = ball(0.2, mat(0xffffff));
+  pom.position.set(0, 5.45, -0.4);
+  g.add(pom);
+  const arms = [];
+  for (const side of [-1, 1]) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.75, 2.95, 0);
+    const arm = box(0.28, 1.2, 0.28, green);
+    arm.position.y = -0.6;                   // hang down from the shoulder
+    shoulder.add(arm);
+    const hand = ball(0.2, skin);
+    hand.position.y = -1.25;
+    shoulder.add(hand);
+    g.add(shoulder);
+    arms.push({ shoulder, side });
+  }
+  g.scale.setScalar(2.2);                    // big enough to spot from the sky
+  return { group: g, arms };
+}
+
+// Northern lights: three wavy ribbons of color far off in the sky. Each ribbon
+// is a strip with 81 columns of points; animateAurora() moves the points every
+// frame so the ribbons ripple. The color fades to black at the top, and with
+// additive blending black is invisible, so the top edge melts into the sky.
+const AURORA_COLS = 81;
+function makeAurora() {
+  const g = new THREE.Group();
+  const tints = [[0.25, 1, 0.55], [0.3, 0.85, 1], [0.75, 0.4, 1]];
+  const ribbons = tints.map((tint, r) => {
+    const geo = new THREE.PlaneGeometry(1, 1, AURORA_COLS - 1, 1);
+    const colors = [];
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      const bottom = i >= AURORA_COLS;        // the first row of points is the top edge
+      const u = (i % AURORA_COLS) / (AURORA_COLS - 1);   // 0 at one end of the ribbon, 1 at the other
+      const k = bottom ? 0.9 * Math.sin(Math.PI * u) : 0;   // fade out at both ends too, so there are no hard edges
+      colors.push(tint[0] * k, tint[1] * k, tint[2] * k);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    mesh.frustumCulled = false;               // its points move every frame, so skip the "is it on screen" shortcut
+    g.add(mesh);
+    return { geo, radius: 600 + r * 30, start: -1.1 + r * 0.5, span: 1.4, phase: r * 2.1 };
+  });
+  return { group: g, ribbons };
+}
+let aurora = null;
+function animateAurora() {
+  if (!aurora) return;
+  for (const rb of aurora.ribbons) {
+    const pos = rb.geo.attributes.position;
+    for (let j = 0; j < AURORA_COLS; j++) {
+      const u = j / (AURORA_COLS - 1);
+      const a = rb.start + u * rb.span;      // angle around the sky (0 = straight ahead from the start)
+      const wave = Math.sin(clockT * 0.4 + u * 7 + rb.phase) * 25;
+      const r = rb.radius + wave;
+      const x = Math.sin(a) * r, z = -Math.cos(a) * r;
+      const low = 90 + Math.sin(clockT * 0.3 + u * 4 + rb.phase) * 14;
+      pos.setXYZ(j, x, low + 90, z);                 // top edge
+      pos.setXYZ(j + AURORA_COLS, x, low, z);        // bottom edge
+    }
+    pos.needsUpdate = true;
+  }
+}
+
+function makeReindeer(isLeader) {
+  const g = new THREE.Group();
+  const fur = mat(0x8d5a3b), dark = mat(0x3e2a1c), cream = mat(0xe9d6b8), antlerMat = mat(0xd7c4a3);
+
+  const body = ball(1, fur);
+  body.scale.set(0.75, 0.7, 1.5);
+  body.position.set(0, 2.3, 0);
+  g.add(body);
+  const neck = box(0.55, 1.4, 0.55, fur);
+  neck.position.set(0, 3.0, -1.15);
+  neck.rotation.x = -0.5;           // negative x-rotation tips the top forward (-z)
+  g.add(neck);
+  const head = ball(1, fur);
+  head.scale.set(0.42, 0.42, 0.6);
+  head.position.set(0, 3.75, -1.6);
+  g.add(head);
+  const snout = ball(1, cream);
+  snout.scale.set(0.3, 0.28, 0.38);
+  snout.position.set(0, 3.6, -2.1);
+  g.add(snout);
+  const nose = ball(isLeader ? 0.2 : 0.14, isLeader ? mat(0xff2a2a, 1.2) : dark);
+  nose.position.set(0, 3.64, -2.48);
+  g.add(nose);
+  if (isLeader) {
+    const glow = halo(0xff3030, 2.6, 0.9);
+    glow.position.copy(nose.position);
+    g.add(glow);
+  }
+  for (const side of [-1, 1]) {
+    const eye = ball(0.07, dark);
+    eye.position.set(side * 0.24, 3.9, -1.98);
+    g.add(eye);
+    const ear = box(0.12, 0.35, 0.2, fur);
+    ear.position.set(side * 0.38, 4.0, -1.45);
+    ear.rotation.z = -side * 0.8;
+    g.add(ear);
+    const antler = box(0.12, 1.1, 0.12, antlerMat);
+    antler.position.set(side * 0.28, 4.5, -1.5);
+    antler.rotation.z = -side * 0.4;
+    g.add(antler);
+    const tine = box(0.1, 0.6, 0.1, antlerMat);
+    tine.position.set(side * 0.42, 4.55, -1.75);
+    tine.rotation.set(-0.6, 0, -side * 0.2);
+    g.add(tine);
+  }
+  const tail = ball(0.22, cream);
+  tail.position.set(0, 2.6, 1.45);
+  g.add(tail);
+
+  // Each leg hangs from a hip "pivot" group, so swinging the group swings the leg.
+  const legs = [];
+  for (const sx of [-0.4, 0.4]) {
+    for (const sz of [-0.9, 0.9]) {
+      const hip = new THREE.Group();
+      hip.position.set(sx, 2.0, sz);
+      const leg = box(0.26, 1.8, 0.26, fur);
+      leg.position.y = -0.9;
+      hip.add(leg);
+      const hoof = box(0.3, 0.25, 0.34, dark);
+      hoof.position.y = -1.85;
+      hip.add(hoof);
+      g.add(hip);
+      legs.push({ hip, phase: (sz < 0 ? 0 : Math.PI) + (sx < 0 ? 0 : 0.5) });
+    }
+  }
+  return { group: g, legs };
+}
+
+function makeSleigh() {
+  const g = new THREE.Group();
+  const red = mat(0xc62828), gold = mat(0xd4a84b, 0.15), white = mat(0xffffff), black = mat(0x212121);
+
+  // Sleigh body
+  const base = box(3.6, 1.0, 5, red);
+  base.position.set(0, 1.3, 0);
+  g.add(base);
+  for (const side of [-1, 1]) {
+    const wall = box(0.3, 1.4, 5, red);
+    wall.position.set(side * 1.8, 2.2, 0);
+    g.add(wall);
+    const trim = box(0.4, 0.15, 5.1, gold);
+    trim.position.set(side * 1.8, 2.95, 0);
+    g.add(trim);
+    const runner = box(0.25, 0.25, 6.4, gold);
+    runner.position.set(side * 1.4, 0.15, -0.3);
+    g.add(runner);
+    const tip = box(0.25, 0.25, 1.2, gold);
+    tip.position.set(side * 1.4, 0.55, -3.65);
+    tip.rotation.x = 0.8;
+    g.add(tip);
+    for (const z of [-1.8, 1.8]) {
+      const post = box(0.2, 0.8, 0.2, gold);
+      post.position.set(side * 1.4, 0.55, z);
+      g.add(post);
+    }
+  }
+  const back = box(3.6, 1.6, 0.4, red);
+  back.position.set(0, 2.1, 2.5);
+  g.add(back);
+  const front = box(3.6, 1.3, 0.4, red);
+  front.position.set(0, 2.0, -2.55);
+  front.rotation.x = -0.4;
+  g.add(front);
+
+  // Santa
+  const santa = new THREE.Group();
+  santa.position.z = 0.3;
+  const coat = cyl(1.1, 2.2, red);
+  coat.position.y = 2.9;
+  santa.add(coat);
+  const belt = cyl(1.13, 0.3, black);
+  belt.position.y = 2.6;
+  santa.add(belt);
+  const head = ball(0.72, mat(0xf2c7a5));
+  head.position.y = 4.5;
+  santa.add(head);
+  const beard = ball(1, white);
+  beard.scale.set(0.75, 0.8, 0.55);
+  beard.position.set(0, 4.05, -0.45);
+  santa.add(beard);
+  for (const side of [-1, 1]) {
+    const eye = ball(0.09, black);
+    eye.position.set(side * 0.25, 4.7, -0.62);
+    santa.add(eye);
+    const arm = box(0.4, 0.4, 1.4, red);
+    arm.position.set(side * 0.85, 3.3, -0.4);
+    arm.rotation.x = 0.3;
+    santa.add(arm);
+    const mitten = ball(0.25, black);
+    mitten.position.set(side * 0.8, 3.1, -1.1);
+    santa.add(mitten);
+  }
+  const brim = cyl(0.8, 0.3, white);
+  brim.position.y = 4.95;
+  santa.add(brim);
+
+  // Floppy hat: a chain of tapered pieces, like the bones of a finger. Each
+  // piece hangs off the tip of the one before it, so bending every joint a
+  // little curls the whole hat over, and the pompom dangles at the end.
+  // animateHat() swings the joints while Santa flies.
+  const HAT_R = [0.7, 0.56, 0.42, 0.29, 0.17];   // radius at each joint, wide to narrow
+  const SEG_H = 0.6;
+  const hatJoints = [];
+  let attach = santa;
+  for (let i = 0; i < HAT_R.length - 1; i++) {
+    const joint = new THREE.Group();
+    joint.position.y = i === 0 ? 5.05 : SEG_H;    // first sits on the brim, the rest on the piece below
+    const geo = new THREE.CylinderGeometry(HAT_R[i + 1], HAT_R[i], SEG_H, 14);
+    geo.translate(0, SEG_H / 2, 0);               // pivot at the bottom of the piece, not its middle
+    joint.add(new THREE.Mesh(geo, red));
+    if (i > 0) joint.add(ball(HAT_R[i], red));    // fills the gap on the outside of each bend
+    attach.add(joint);
+    hatJoints.push(joint);
+    attach = joint;
+  }
+  const pompom = ball(0.3, white);
+  pompom.position.y = SEG_H + 0.12;
+  attach.add(pompom);
+  g.add(santa);
+
+  // Presents you're carrying are stacked here, behind Santa.
+  const cargo = new THREE.Group();
+  cargo.position.set(0, 1.9, 1.75);
+  g.add(cargo);
+
+  // The team: two pairs, plus Rudolph out front.
+  const spots = [[-1.3, -7, false], [1.3, -7, false], [-1.3, -10.5, false], [1.3, -10.5, false], [0, -14, true]];
+  const deer = spots.map(([x, z, lead], i) => {
+    const d = makeReindeer(lead);
+    d.group.position.set(x, 0.3, z);
+    g.add(d.group);
+    return { ...d, baseY: 0.3, phase: i * 0.7 };
+  });
+
+  // Harness lines (gold), drawn as straight segments between points.
+  const linePts = [];
+  const seg = (a, b) => linePts.push(...a, ...b);
+  for (const s of [-1, 1]) {
+    seg([s * 1.2, 1.8, -2.8], [s * 1.3, 2.3, -5.6]);
+    seg([s * 1.3, 2.3, -8.0], [s * 1.3, 2.3, -9.1]);
+    seg([s * 1.3, 2.3, -11.5], [s * 0.3, 2.3, -12.6]);
+    seg([s * 0.8, 3.1, -0.8], [s * 1.3, 3.7, -8.6]);   // reins from Santa's mittens
+  }
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3));
+  g.add(new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color: 0xd4a84b })));
+
+  g.rotation.order = 'YXZ';   // turn (yaw) first, then tilt nose up/down, then bank. Avoids odd rolls.
+  scene.add(g);
+  return { group: g, cargo, deer, hatJoints };
+}
+
+const sleigh = makeSleigh();
+
+// Rudolph's nose beam (Level 4). Two parts:
+//  - a see-through cone you can SEE, bright at his nose and fading to nothing
+//  - a real SpotLight, which actually lights up the snow and houses ahead
+// Both hang off Rudolph, so they turn and bob with him automatically.
+const noseBeam = (() => {
+  const LEN = BEAM_LEN;
+  const geo = new THREE.ConeGeometry(16, LEN, 24, 8, true);   // open-ended: no cap on the wide end
+  geo.rotateX(Math.PI / 2);         // point the tip back at Rudolph and the wide end forward (-z)
+  geo.translate(0, 0, -LEN / 2);    // put the tip exactly at the nose
+  // Color each point by how far it is from the nose. With additive blending,
+  // black means "invisible", so fading the color to black fades the beam out.
+  const pos = geo.attributes.position, colors = [];
+  for (let i = 0; i < pos.count; i++) {
+    const fade = Math.pow(1 - Math.min(1, -pos.getZ(i) / LEN), 1.1);
+    colors.push(1 * fade, 0.45 * fade, 0.4 * fade);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const cone = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, fog: false }));
+
+  // decay 1 makes the light fade gently with distance; `distance` is where it reaches zero.
+  const light = new THREE.SpotLight(0xff6050, 0, 160, 0.6, 0.6, 1);
+  const target = new THREE.Object3D();
+  target.position.set(0, -22, -30);   // aim ahead and steeply down: a red pool of light lands on the snow in front
+  light.target = target;
+
+  const rudolph = sleigh.deer[sleigh.deer.length - 1].group;   // the leader is last in the list
+  const holder = new THREE.Group();
+  holder.position.set(0, 3.64, -2.48);   // the nose, from makeReindeer
+  holder.rotation.x = -0.12;             // tip the beam slightly down
+  holder.add(cone, light, target);
+  rudolph.add(holder);
+  return { cone, light };
+})();
+
+// A soft dark spot on the snow right under Santa. It shows where you are
+// over the village, which makes lining up with a chimney much easier.
+const shadow = new THREE.Mesh(new THREE.CircleGeometry(5, 24),
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
+shadow.rotation.x = -Math.PI / 2;
+scene.add(shadow);
+
+// ============================================================================
+// LEVEL BUILDING
+// Everything belonging to one level hangs off `levelRoot`, so switching levels
+// means removing one group and building the next.
+// ============================================================================
+let levelRoot = null;
+let houses = [];
+let presents = [];
+let towers = [];
+
+function disposeTree(root) {
+  root.traverse(o => {
+    if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
+    if (o.material && !o.material.userData.shared) o.material.dispose();
+  });
+}
+
+// ---- The ground ----
+// Each hill is a smooth bump shaped like a bell curve: tall in the middle, fading
+// to nothing at the edges. Adding the bumps together makes the landscape. Level
+// 1 has no hills, so its ground is flat.
+let terrain = { hills: [], rolling: 0 };
+function groundHeight(x, z) {
+  let h = 0;
+  for (const hill of terrain.hills) {
+    const d2 = (x - hill.x) ** 2 + (z - hill.z) ** 2;
+    h += hill.h * Math.exp(-d2 / (2 * hill.r * hill.r));
+  }
+  if (terrain.rolling) h += terrain.rolling * (Math.sin(x / 37) + Math.cos(z / 41) + 2) / 4;   // between 0 and `rolling`
+  return h;
+}
+
+function makeGround() {
+  // A flat sheet with many points; each point is lifted to the ground height.
+  const steps = terrain.hills.length || terrain.rolling ? 200 : 1;
+  const geo = new THREE.PlaneGeometry(1400, 1400, steps, steps);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setY(i, groundHeight(pos.getX(i), pos.getZ(i)));
+  geo.computeVertexNormals();   // recompute which way each bit faces, so slopes catch the moonlight
+  return new THREE.Mesh(geo, mat(0xe6eef8));
+}
+
+// Clear night or snowstorm: fog, sky color, stars, snowflakes and Rudolph's beam.
+function setWeather(L) {
+  const w = L.storm ? STORM : CLEAR_NIGHT;
+  scene.background.set(w.color);
+  scene.fog.color.set(w.color);
+  scene.fog.near = w.fogNear;
+  scene.fog.far = w.fogFar;
+  skyLight.intensity = w.sky;
+  moonLight.intensity = w.moon;
+  skyThings.forEach(o => { o.visible = !L.storm; });   // no stars or moon above a storm
+  snowMat.size = L.storm ? 1.1 : 0.8;                  // bigger flakes in a storm
+  noseBeam.cone.visible = !!L.storm;
+  // The light stays in the scene on every level with its brightness at 0, because
+  // adding or removing a light makes the graphics card rebuild every material (a stutter).
+  noseBeam.light.intensity = L.storm ? 3 : 0;
+}
+
+function buildLevel(index) {
+  if (levelRoot) { scene.remove(levelRoot); disposeTree(levelRoot); }
+  const L = LEVELS[index];
+  terrain = { hills: L.hills, rolling: L.rolling };   // set first: everything below stands on it
+  levelRoot = new THREE.Group();
+  scene.add(levelRoot);
+  levelRoot.add(makeGround());
+
+  houses = L.houses.map((def, i) => {
+    const h = makeHouse(def, i);
+    // In the storm, a house's light column shines through the fog, so once you
+    // have its present you can always see where to go.
+    h.beacon.material.fog = !L.storm;
+    levelRoot.add(h.group);
+    return h;
+  });
+
+  setWeather(L);
+
+  presents = L.presents.map((def, i) => {
+    const g = new THREE.Group();
+    g.add(makePresentMesh(def.color, 3));
+    const glow = halo(COLORS[def.color].hex, 11, 0.7);
+    glow.material.fog = true;   // in the storm, a present nobody has found stays hidden in the fog
+    g.add(glow);
+    // The "found" marker: a glow and a light column that ignore the fog, so a
+    // present Rudolph has found can be seen from anywhere. Hidden until then.
+    const marker = new THREE.Group();
+    const bigGlow = halo(COLORS[def.color].hex, 16, 0.9);
+    bigGlow.material.fog = false;
+    marker.add(bigGlow);
+    const column = new THREE.Mesh(BEACON_GEO, new THREE.MeshBasicMaterial({
+      color: COLORS[def.color].hex, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    column.scale.set(0.6, 1, 0.6);
+    column.position.y = 33;     // the column rises from the present up into the sky
+    marker.add(column);
+    marker.visible = false;
+    g.add(marker);
+    levelRoot.add(g);
+    // On the toss level, an elf stands under each present, facing out from the workshop.
+    let elf = null, aimPos = null;
+    if (L.toss) {
+      elf = makeElf(i % 2 ? 0x2e7d32 : 0xd32f2f);
+      elf.group.position.set(def.x, groundHeight(def.x, def.z), def.z);
+      elf.group.rotation.y = Math.atan2(def.x, def.z);
+      levelRoot.add(elf.group);
+      // Where the compass points: the TOP of the toss, the easiest place to catch it.
+      aimPos = new THREE.Vector3(def.x, groundHeight(def.x, def.z) + def.y, def.z);
+    }
+    // Outside the storm everything counts as found already, so nothing changes there.
+    return { def, group: g, marker, column, elf, aimPos, collected: false, found: !L.storm, phase: i * 1.3 };
+  });
+  animateScenery();   // puts each present in its starting spot
+
+  towers = (L.towers || []).map(def => {
+    const t = makeTower(def);
+    levelRoot.add(t.group);
+    return t;
+  });
+
+  aurora = null;
+  if (L.aurora) {
+    aurora = makeAurora();
+    levelRoot.add(aurora.group);
+  }
+  const ws = L.workshop;
+  if (ws) {
+    const shop = makeWorkshop();
+    shop.position.set(ws.x, groundHeight(ws.x, ws.z), ws.z);
+    levelRoot.add(shop);
+    const pole = makeNorthPole();
+    pole.position.set(ws.x - 22, groundHeight(ws.x - 22, ws.z + 14), ws.z + 14);
+    levelRoot.add(pole);
+  }
+
+  const tp = L.tree || { x: 0, z: 0 };     // where the big decorated tree stands
+  const tree = makeVillageTree();
+  tree.position.set(tp.x, groundHeight(tp.x, tp.z), tp.z);
+  levelRoot.add(tree);
+
+  // Scatter trees, keeping clear of houses, towers and the big tree.
+  const rand = seededRandom(L.seed);
+  let placed = 0, tries = 0;
+  while (placed < (L.trees || 150) && tries < 2000) {
+    tries++;
+    const a = rand() * Math.PI * 2, r = 25 + rand() * 260;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (houses.some(h => Math.hypot(h.def.x - x, h.def.z - z) < 16)) continue;
+    if (towers.some(t => Math.hypot(t.x - x, t.z - z) < t.r + 6)) continue;
+    if (Math.hypot(tp.x - x, tp.z - z) < 10) continue;
+    if (ws && Math.hypot(ws.x - x, ws.z - z) < 32) continue;                  // clear of the workshop
+    if (L.toss && L.presents.some(d => Math.hypot(d.x - x, d.z - z) < 12)) continue;   // and the elves
+    const t = makeTree(0.8 + rand() * 0.7);
+    t.position.set(x, groundHeight(x, z) - 0.5, z);   // sunk a little so the trunk never floats on a slope
+    t.rotation.y = rand() * 6;
+    levelRoot.add(t);
+    placed++;
+  }
+}
+
+// ============================================================================
+// GAME STATE
+// ============================================================================
+let phase = 'title';        // 'title' | 'play' | 'won'
+let levelIndex = 0;
+let carried = [];           // colors of presents in the sleigh right now
+let delivered = 0;
+let elapsed = 0;            // seconds spent on this level
+let clockT = 0;             // total time, used for bobbing and twinkling
+let overlayShownAt = 0;
+let edgeWarned = false;
+
+// Saved progress: the furthest level reached, and the best time on each level.
+// Stored in the browser (localStorage), with try/catch in case it's blocked.
+function loadNumber(key, fallback) {
+  try {
+    const v = localStorage.getItem('santa.' + key);
+    return v === null ? fallback : Number(v);
+  } catch (e) { return fallback; }
+}
+function saveNumber(key, n) {
+  try { localStorage.setItem('santa.' + key, String(n)); } catch (e) { /* not saved; game still works */ }
+}
+let unlocked = Math.min(loadNumber('unlocked', 0), LEVELS.length - 1);   // highest level you're allowed to pick
+let nextLevel = 0;          // which level SPACE starts from the win screen
+
+const player ={ pos: new THREE.Vector3(), yaw: 0, bank: 0, pitch: 0, speed: SPEED };
+const keys = { left: false, right: false, up: false, down: false };
+
+const falling = [];         // presents on their way down a chimney
+const bursts = [];          // sparkle effects
+
+function forwardOf(yaw) { return new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)); }
+function flatDist(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
+function colorWord(key) { return '<span style="color:' + COLORS[key].css + '">' + key + '</span>'; }
+
+function resetPlayer() {
+  const s = LEVELS[levelIndex].start;
+  player.pos.set(s.x, groundHeight(s.x, s.z) + s.y, s.z);
+  player.yaw = s.yaw;
+  player.bank = player.pitch = 0;
+  player.speed = SPEED;
+  bounce.vx = bounce.vz = 0;
+  bounce.yaw = null;
+  boingTipShown = false;
+  searchTime = 0;
+}
+
+function startGame(index = levelIndex) {
+  if (clockT - overlayShownAt < 0.8) return;   // ignore a Space press still held from the last level
+  levelIndex = index;
+  buildLevel(levelIndex);
+  carried = [];
+  delivered = 0;
+  elapsed = 0;
+  edgeWarned = false;
+  falling.length = 0;
+  stopFireworks();
+  rebuildCargo();
+  resetPlayer();
+  snapCamera();
+  buildTray();
+  document.getElementById('levelName').textContent = 'Level ' + (levelIndex + 1) + ': ' + LEVELS[levelIndex].name;
+  document.getElementById('overlay').style.display = 'none';
+  phase = 'play';
+  showToast(LEVELS[levelIndex].intro);
+}
+
+// ============================================================================
+// FLYING
+// ============================================================================
+function angleDiff(a, b) {   // shortest signed turn from b to a
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+// The lowest the sleigh may fly at a spot. Usually CLEARANCE above the ground,
+// but near a chimney it's also at least CHIMNEY_GAP above the chimney top.
+// That matters on hills: a house on a slope can poke above the ground-based
+// floor. The extra lift fades in from 22 units away down to 14, so the
+// sleigh rises smoothly instead of popping up.
+const CHIMNEY_GAP = 4;
+function floorAt(x, z) {
+  let floor = groundHeight(x, z) + CLEARANCE;
+  for (const h of houses) {
+    const d = Math.hypot(x - h.chimneyPos.x, z - h.chimneyPos.z);
+    const extra = h.chimneyPos.y + CHIMNEY_GAP - floor;
+    if (extra > 0 && d < 22) floor += extra * Math.min(1, (22 - d) / 8);
+  }
+  return floor;
+}
+
+// Bumping a tower works like a ball bouncing off a wall: the heading is
+// mirrored (angle in = angle out) and the tower knocks the sleigh away.
+// Two things keep it smooth instead of a jolt:
+//  - the sleigh SWINGS to its new heading over a moment instead of snapping,
+//    so the camera follows smoothly
+//  - it keeps most of its speed, so the flight carries straight on
+// The sleigh plus reindeer is a line 14 units long (Santa to Rudolph's nose),
+// so the check finds the point on that line closest to each tower.
+const TEAM_LEN = 14;
+const TEAM_HALF_WIDTH = 2.5;
+const BOUNCE_SWING = 7;    // how fast (radians/sec) the sleigh swings to its bounced heading
+const BOUNCE_KEEP = 0.85;  // share of speed kept after a bounce
+let bounceCooldown = 0;    // seconds until the next boing sound is allowed
+let boingTipShown = false; // the "steer around" message shows once per level, not every bump
+const bounce = { vx: 0, vz: 0, yaw: null };   // knock-away push, and the heading we're swinging to
+
+function bounceOffTowers(autopilot) {
+  const p = player.pos, f = forwardOf(player.yaw);
+  for (const t of towers) {
+    // Closest point on the Santa-to-Rudolph line to the tower's center.
+    const along = Math.max(0, Math.min(TEAM_LEN, (t.x - p.x) * f.x + (t.z - p.z) * f.z));
+    const qx = p.x + f.x * along, qz = p.z + f.z * along;
+    const d = Math.hypot(qx - t.x, qz - t.z);
+    const minD = t.r + TEAM_HALF_WIDTH;
+    if (d >= minD) continue;
+
+    // n = the direction pointing straight out of the tower toward the team.
+    const nx = d > 0.01 ? (qx - t.x) / d : -f.x, nz = d > 0.01 ? (qz - t.z) / d : -f.z;
+    p.x += nx * (minD - d);           // never let the team sit inside the tower
+    p.z += nz * (minD - d);
+
+    const into = f.x * nx + f.z * nz; // negative = flying into the tower (-1 = head-on)
+    if (into < 0 && bounce.yaw === null) {   // a new bump (not one we're already swinging out of)
+      // Mirror the heading across the tower's surface, like a ball off a wall.
+      const rx = f.x - 2 * into * nx, rz = f.z - 2 * into * nz;
+      bounce.yaw = player.yaw + angleDiff(Math.atan2(-rx, -rz), player.yaw);
+      // Knock away from the tower: harder for a head-on hit, gentle for a graze.
+      const knock = player.speed * -into * 1.2;
+      bounce.vx = nx * knock;
+      bounce.vz = nz * knock;
+      player.speed *= BOUNCE_KEEP;
+      if (!autopilot && bounceCooldown <= 0) {
+        sfxBoing();
+        bounceCooldown = 0.6;
+        if (!boingTipShown) { showToast('Boing! Steer around the towers.'); boingTipShown = true; }
+      }
+    }
+  }
+}
+
+function flySleigh(dt, autopilot) {
+  const p = player.pos;
+  let turn = autopilot ? 0.25 : (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+  const climb = autopilot ? 0 : (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
+
+  // Past the edge of the world, the reindeer steer themselves back home.
+  if (!autopilot && Math.hypot(p.x, p.z) > WORLD_R) {
+    const home = Math.atan2(p.x, p.z);    // the yaw that faces the village center
+    turn = Math.sign(angleDiff(home, player.yaw));
+    if (!edgeWarned) { showToast('The reindeer are heading back to the village'); edgeWarned = true; }
+  } else if (Math.hypot(p.x, p.z) < WORLD_R - 30) {
+    edgeWarned = false;
+  }
+
+  if (bounce.yaw !== null) {
+    // Mid-bounce: swing toward the bounced heading. The steering keys wait a
+    // moment (about a third of a second at most), like a real bounce.
+    const diff = bounce.yaw - player.yaw;
+    player.yaw += Math.sign(diff) * Math.min(Math.abs(diff), BOUNCE_SWING * dt);
+    turn = Math.sign(diff);                     // lean the sleigh into the swing
+    if (Math.abs(diff) < 0.01) bounce.yaw = null;
+  } else {
+    player.yaw += turn * TURN_RATE * dt;
+  }
+  // The knock-away push from a bounce, fading out quickly.
+  p.x += bounce.vx * dt;
+  p.z += bounce.vz * dt;
+  const fadeOut = Math.exp(-3 * dt);
+  bounce.vx *= fadeOut;
+  bounce.vz *= fadeOut;
+
+  // Slow down near a house that's waiting for a present you have.
+  const nearDelivery = houses.some(h => h.state === 'waiting' && carried.includes(h.def.color)
+    && flatDist(p, h.chimneyPos) < SLOW_R)
+    // Also slow down near an elf who still has a present, so there's time to catch it.
+    || presents.some(pr => pr.elf && !pr.collected && flatDist(p, pr.group.position) < SLOW_R);
+  const want = (nearDelivery && !autopilot) ? SLOW_SPEED : (autopilot ? 14 : SPEED);
+  player.speed += (want - player.speed) * Math.min(1, 3 * dt);
+  p.addScaledVector(forwardOf(player.yaw), player.speed * dt);
+
+  // Climb or dive, staying between the floor and MAX_CLEARANCE above the ground.
+  // This runs AFTER moving forward, so it checks the spot where the sleigh
+  // ended up. Flying toward a hill (or a chimney) lifts the sleigh over it.
+  const ground = groundHeight(p.x, p.z);
+  p.y = Math.min(ground + MAX_CLEARANCE, Math.max(floorAt(p.x, p.z), p.y + climb * CLIMB_RATE * dt));
+
+  bounceOffTowers(autopilot);
+
+  // Lean into turns and tip the nose when climbing. Purely for looks.
+  player.bank += (turn * 0.35 - player.bank) * Math.min(1, 5 * dt);
+  player.pitch += (climb * 0.2 - player.pitch) * Math.min(1, 5 * dt);
+  sleigh.group.position.copy(p);
+  sleigh.group.rotation.set(player.pitch, player.yaw, player.bank);
+
+  const under = groundHeight(p.x, p.z);
+  shadow.position.set(p.x, under + 0.3, p.z);
+  shadow.scale.setScalar(1.2 - (p.y - under - CLEARANCE) / (MAX_CLEARANCE - CLEARANCE) * 0.5);
+}
+
+function animateTeam() {
+  for (const d of sleigh.deer) {
+    d.group.position.y = d.baseY + Math.sin(clockT * 9 + d.phase) * 0.15;
+    for (const leg of d.legs) leg.hip.rotation.x = Math.sin(clockT * 9 + d.phase + leg.phase) * 0.6;
+  }
+}
+
+// Santa's hat. Two springs: `side` swings it left and right, `flop` bends it
+// forward and back. A spring pulls toward a target but overshoots a little and
+// settles, which is what makes the hat bounce instead of snapping into place.
+const HAT_REST = [0.25, 0.5, 0.6, 0.55];   // how much each joint bends at rest (radians, backward)
+const hatSpring = { side: 0, sideV: 0, flop: 0, flopV: 0 };
+
+function animateHat(dt) {
+  const s = hatSpring;
+  const turn = player.bank / 0.35;     // -1..1, the same lean the sleigh uses
+  const climb = player.pitch / 0.2;    // -1..1
+  // Turning left flings the hat out to the right. Climbing and speed push it back.
+  const sideTarget = -turn * 0.35;
+  const flopTarget = climb * 0.25 + (player.speed - SLOW_SPEED) / (SPEED - SLOW_SPEED) * 0.1;
+  const step = Math.min(dt, 1 / 30);   // big steps would make the spring explode
+  s.sideV += (40 * (sideTarget - s.side) - 4 * s.sideV) * step;   // pull toward target, minus friction
+  s.side += s.sideV * step;
+  s.flopV += (40 * (flopTarget - s.flop) - 4 * s.flopV) * step;
+  s.flop += s.flopV * step;
+  // Joints further along the hat bend more, and a small ripple runs down it like a flag.
+  sleigh.hatJoints.forEach((j, i) => {
+    const flutter = Math.sin(clockT * 5 - i * 0.9) * 0.05;
+    const share = (i + 1) / sleigh.hatJoints.length;
+    j.rotation.x = HAT_REST[i] + s.flop * share + flutter;
+    j.rotation.z = s.side * share + flutter * 0.6;
+  });
+}
+
+// ============================================================================
+// CATCHING AND DELIVERING PRESENTS
+// ============================================================================
+function checkPickups() {
+  for (const pr of presents) {
+    if (pr.collected) continue;
+    // A tossed present moves up and down fast, so the catch zone is a tall
+    // cylinder instead of a ball: close sideways, and within TOSS_CATCH_H up or down.
+    const caught = pr.elf
+      ? flatDist(player.pos, pr.group.position) < TOSS_CATCH_R && Math.abs(player.pos.y - pr.group.position.y) < TOSS_CATCH_H
+      : player.pos.distanceTo(pr.group.position) < PICKUP_R;
+    if (caught) {
+      pr.collected = true;
+      pr.group.visible = false;
+      carried.push(pr.def.color);
+      spawnBurst(pr.group.position, COLORS[pr.def.color].hex, 50, 0);
+      rebuildCargo();
+      updateTray();
+      sfxCatch();
+      showToast('Got the ' + colorWord(pr.def.color) + ' present!');
+    }
+  }
+}
+
+// In the storm, Rudolph's nose finds presents: anything inside the cone in
+// front of the sleigh (out to SPOT_RANGE), or anything very close. A found
+// present gets its fog-piercing marker and the arrow can point to it.
+// Only flat (sideways) distance and angle count, so height never matters.
+// The safety net: a kid who only circles in one spot can't reach far-away
+// presents, so after SNIFF_AFTER seconds with nothing to follow, Rudolph finds
+// the nearest one by smell. Nobody gets stuck.
+let searchTime = 0;
+function spotPresents(dt) {
+  if (!LEVELS[levelIndex].storm) return;
+  const f = forwardOf(player.yaw);
+  const minAhead = Math.cos(SPOT_ANGLE);   // "ahead" score of the cone's edge (1 = dead ahead)
+  const newlyFound = [];
+  for (const pr of presents) {
+    if (pr.found || pr.collected) continue;
+    const dx = pr.group.position.x - player.pos.x, dz = pr.group.position.z - player.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const ahead = (dx * f.x + dz * f.z) / d;   // dot product: 1 straight ahead, 0 to the side, -1 behind
+    if (d < SPOT_NEAR || (d < SPOT_RANGE && ahead > minAhead)) {
+      pr.found = true;
+      pr.marker.visible = true;
+      newlyFound.push(pr.def.color);
+    }
+  }
+  // Searching = nothing found to fly to and nothing to deliver.
+  const searching = !presents.some(pr => pr.found && !pr.collected)
+    && !houses.some(h => h.state === 'waiting' && carried.includes(h.def.color))
+    && presents.some(pr => !pr.collected);
+  searchTime = (searching && !newlyFound.length) ? searchTime + dt : 0;
+  if (searchTime > SNIFF_AFTER) {
+    let nearest = null;
+    for (const pr of presents) {
+      if (pr.collected || pr.found) continue;
+      if (!nearest || flatDist(player.pos, pr.group.position) < flatDist(player.pos, nearest.group.position)) nearest = pr;
+    }
+    nearest.found = true;
+    nearest.marker.visible = true;
+    searchTime = 0;
+    sfxFound();
+    showToast('Sniff sniff! Rudolph smelled the ' + colorWord(nearest.def.color) + ' present!');
+    return;
+  }
+  if (newlyFound.length) {
+    sfxFound();
+    showToast(newlyFound.length === 1
+      ? 'Rudolph found the ' + colorWord(newlyFound[0]) + ' present!'
+      : 'Rudolph found ' + newlyFound.length + ' presents!');
+  }
+}
+
+// The nearest house close enough (sideways) to count, ignoring finished ones.
+function houseUnderSleigh(radius) {
+  let best = null, bestD = radius;
+  for (const h of houses) {
+    if (h.state !== 'waiting') continue;
+    const d = flatDist(player.pos, h.chimneyPos);
+    if (d < bestD) { best = h; bestD = d; }
+  }
+  return best;
+}
+
+function tryDrop() {
+  const h = houseUnderSleigh(DROP_R);
+  if (!h) { sfxOops(); showToast('Fly over a chimney to drop a present!'); return; }
+  const color = h.def.color;
+  if (!carried.includes(color)) {
+    sfxOops();
+    showToast('This house wants the ' + colorWord(color) + ' present!');
+    return;
+  }
+  sfxDrop();
+  carried.splice(carried.indexOf(color), 1);
+  rebuildCargo();
+  h.state = 'falling';
+  const mesh = makePresentMesh(color, 1.4);
+  mesh.position.copy(player.pos).add(new THREE.Vector3(0, 1.5, 0));
+  levelRoot.add(mesh);   // belongs to the level, so building a new level cleans it up too
+  // The present is a little magic: it always finds the chimney, so kids don't
+  // have to aim. It just has to be the right color.
+  falling.push({ mesh, from: mesh.position.clone(), to: h.chimneyPos.clone(), t: 0, house: h });
+  updateTray();
+}
+
+function updateFalling(dt) {
+  for (let i = falling.length - 1; i >= 0; i--) {
+    const f = falling[i];
+    f.t = Math.min(1, f.t + dt / 0.9);
+    const k = f.t;
+    f.mesh.position.x = f.from.x + (f.to.x - f.from.x) * (1 - (1 - k) * (1 - k));   // eases in sideways
+    f.mesh.position.z = f.from.z + (f.to.z - f.from.z) * (1 - (1 - k) * (1 - k));
+    f.mesh.position.y = f.from.y + (f.to.y - f.from.y) * k * k;                     // speeds up as it falls
+    f.mesh.rotation.y += dt * 6;
+    if (f.t >= 1) {
+      levelRoot.remove(f.mesh);
+      falling.splice(i, 1);
+      deliverTo(f.house);
+    }
+  }
+}
+
+function deliverTo(h) {
+  h.state = 'done';
+  h.ring.visible = false;
+  h.beacon.visible = false;
+  h.windowMat.color.set(0xffe9a0);   // lights come on inside: someone's happy
+  spawnBurst(h.chimneyPos, COLORS[h.def.color].hex, 60, 0);
+  spawnBurst(h.chimneyPos, 0xffffff, 25, 6);     // puff of chimney smoke
+  delivered++;
+  updateTray();
+  sfxDelivered();
+  const left = houses.length - delivered;
+  showToast(left ? 'Delivered! ' + left + ' to go.' : 'Every present delivered!');
+  if (left === 0) {
+    if (levelIndex === LEVELS.length - 1) {
+      // The last level: fireworks first, then the ending screen.
+      fireworksOn = true;
+      showToast('Christmas is saved! Look at the fireworks!');
+      setTimeout(showWin, 6000);
+    } else {
+      setTimeout(showWin, 1600);
+    }
+  }
+}
+
+// ============================================================================
+// SPARKLES
+// ============================================================================
+// scale > 1 makes a bigger, faster burst with bigger sparks (fireworks).
+function spawnBurst(pos, color, count, lift, scale = 1) {
+  const geo = new THREE.BufferGeometry();
+  const arr = new Float32Array(count * 3);
+  const vel = [];
+  for (let i = 0; i < count; i++) {
+    arr.set([pos.x, pos.y, pos.z], i * 3);
+    const v = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize();
+    v.multiplyScalar((4 + Math.random() * 8) * scale);
+    v.y += lift;
+    vel.push(v);
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+    color, size: (lift ? 1.6 : 0.9) * scale, transparent: true, depthWrite: false, fog: scale === 1,
+    map: GLOW_TEX,   // round, soft sparks instead of little squares
+    blending: lift ? THREE.NormalBlending : THREE.AdditiveBlending }));
+  scene.add(pts);
+  bursts.push({ pts, vel, life: 1.2 });
+}
+
+function updateBursts(dt) {
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const b = bursts[i];
+    b.life -= dt;
+    const arr = b.pts.geometry.attributes.position.array;
+    b.vel.forEach((v, j) => {
+      v.y -= 3 * dt;
+      arr[j * 3] += v.x * dt; arr[j * 3 + 1] += v.y * dt; arr[j * 3 + 2] += v.z * dt;
+    });
+    b.pts.geometry.attributes.position.needsUpdate = true;
+    b.pts.material.opacity = Math.max(0, b.life / 1.2);
+    if (b.life <= 0) {
+      scene.remove(b.pts);
+      b.pts.geometry.dispose();
+      b.pts.material.dispose();
+      bursts.splice(i, 1);
+    }
+  }
+}
+
+// Fireworks for the finale. A rocket is a glowing dot that shoots up, slows
+// down, and bursts into sparks. They launch ahead of the sleigh so they're
+// always on screen, wherever Santa happens to be flying.
+const rockets = [];
+let fireworksOn = false, nextRocket = 0;
+function updateFireworks(dt) {
+  if (fireworksOn && clockT > nextRocket) {
+    launchRocket();
+    nextRocket = clockT + 0.3 + Math.random() * 0.4;
+  }
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    r.t += dt;
+    r.vel.y -= 9 * dt;                                  // gravity slows it down
+    r.sprite.position.addScaledVector(r.vel, dt);
+    if (r.t > r.fuse) {
+      const keys = Object.keys(COLORS);
+      spawnBurst(r.sprite.position, COLORS[keys[Math.floor(Math.random() * keys.length)]].hex, 160, 0, 3);
+      sfxBoom();
+      scene.remove(r.sprite);
+      r.sprite.material.dispose();
+      rockets.splice(i, 1);
+    }
+  }
+}
+function launchRocket() {
+  const f = forwardOf(player.yaw);
+  // Far ahead and not too high: the camera looks down at the village, so a
+  // rocket bursting high and close would explode above the top of the screen.
+  const ahead = 130 + Math.random() * 60, side = (Math.random() - 0.5) * 160;
+  const x = player.pos.x + f.x * ahead - f.z * side;   // (-f.z, f.x) points sideways
+  const z = player.pos.z + f.z * ahead + f.x * side;
+  const sprite = halo(0xfff2c0, 3, 1);
+  sprite.material.fog = false;
+  sprite.position.set(x, groundHeight(x, z) + 5, z);
+  scene.add(sprite);
+  rockets.push({ sprite, vel: new THREE.Vector3(0, 32 + Math.random() * 8, 0), t: 0, fuse: 1.1 + Math.random() * 0.4 });
+}
+function stopFireworks() {
+  fireworksOn = false;
+  for (const r of rockets) { scene.remove(r.sprite); r.sprite.material.dispose(); }
+  rockets.length = 0;
+}
+
+// ============================================================================
+// SCENERY ANIMATION: presents bob and spin, rings and beams pulse
+// ============================================================================
+function animateScenery() {
+  // On windy levels each present wanders in a slow, lazy loop around its spot.
+  // Two different speeds for x and z make the loop wobble instead of being a
+  // perfect circle. Top speed is about 4.5 units/sec; the sleigh does 24.
+  const L = LEVELS[levelIndex];
+  const drift = L.drift;
+  if (L.toss) animateElves();
+  animateAurora();
+  for (const pr of presents) {
+    if (pr.collected) continue;
+    const d = pr.def;
+    if (L.toss) {
+      // Up and back down along half a sine wave: fast near the elf's hands, slow
+      // and floaty at the top. Then a short rest in the elf's hands.
+      const t = tossClock(pr);
+      const air = t < TOSS_AIR ? Math.sin(Math.PI * t / TOSS_AIR) : 0;
+      const ground = groundHeight(d.x, d.z);
+      pr.group.position.set(d.x, ground + TOSS_HANDS + (d.y - TOSS_HANDS) * air, d.z);
+      pr.group.rotation.y = clockT * 2 + pr.phase;
+      pr.group.rotation.x = t < TOSS_AIR ? t * 2.5 : 0;      // tumbles while it flies
+      continue;
+    }
+    const x = d.x + Math.sin(clockT * 0.25 + pr.phase) * drift;
+    const z = d.z + Math.cos(clockT * 0.18 + pr.phase * 1.7) * drift;
+    const y = groundHeight(x, z) + d.y + Math.sin(clockT * 1.6 + pr.phase) * 1.2;
+    pr.group.position.set(x, y, z);
+    pr.group.rotation.y = clockT * 0.8 + pr.phase;
+    pr.column.material.opacity = 0.18 + 0.1 * Math.sin(clockT * 3 + pr.phase);   // found markers shimmer
+  }
+  const pulse = 0.5 + 0.5 * Math.sin(clockT * 4);
+  for (const h of houses) {
+    if (h.state === 'done') continue;
+    const wanted = carried.includes(h.def.color);
+    h.ring.material.opacity = wanted ? 0.55 + 0.45 * pulse : 0.3;
+    h.beacon.visible = wanted && h.state === 'waiting';
+    h.beacon.material.opacity = 0.15 + 0.12 * pulse;
+  }
+}
+
+// Where each elf is in its toss: 0 = just thrown, TOSS_AIR = back in its hands.
+// The phase offset keeps the elves from all tossing at the same moment.
+function tossClock(pr) {
+  return (clockT + pr.phase * 2.3) % (TOSS_AIR + TOSS_REST);
+}
+
+// Elves swing their arms up as they toss and catch. Once Santa has their
+// present, they jump and wave both arms to cheer.
+function animateElves() {
+  for (const pr of presents) {
+    if (!pr.elf) continue;
+    const g = pr.elf.group;
+    const base = groundHeight(pr.def.x, pr.def.z);
+    let lift;
+    if (pr.collected) {
+      lift = 1.8 + Math.sin(clockT * 10 + pr.phase) * 0.9;           // waving
+      g.position.y = base + Math.abs(Math.sin(clockT * 5 + pr.phase)) * 1.5;   // hopping
+    } else {
+      const t = tossClock(pr);
+      // Arms go up right after the throw and just before the catch.
+      const near = Math.min(t, Math.abs(TOSS_AIR - t));
+      lift = t >= TOSS_AIR ? 2.4 : 2.4 * Math.max(0, 1 - near / 0.6);
+      g.position.y = base;
+    }
+    for (const a of pr.elf.arms) a.shoulder.rotation.z = a.side * lift;   // + raises the right arm, - the left
+  }
+}
+
+// ============================================================================
+// CAMERA: follows behind and above the sleigh, smoothly
+// ============================================================================
+function cameraGoal() {
+  // High and a little behind, so the houses below the sleigh stay in view.
+  const back = forwardOf(player.yaw).multiplyScalar(-22);
+  const goal = player.pos.clone().add(back).add(new THREE.Vector3(0, 11, 0));
+  goal.y = Math.max(goal.y, groundHeight(goal.x, goal.z) + 4);   // never let a hill swallow the camera
+  return goal;
+}
+function lookPoint() {
+  return player.pos.clone().addScaledVector(forwardOf(player.yaw), 16).add(new THREE.Vector3(0, 0.5, 0));
+}
+function snapCamera() {
+  camera.position.copy(cameraGoal());
+  camera.lookAt(lookPoint());
+}
+function updateCamera(dt) {
+  camera.position.lerp(cameraGoal(), 1 - Math.exp(-5 * dt));
+  camera.lookAt(lookPoint());
+}
+
+// ============================================================================
+// HUD: tray, prompt, compass, toast, overlay
+// ============================================================================
+const el = id => document.getElementById(id);
+
+function buildTray() {
+  el('slots').innerHTML = houses.map(h =>
+    '<div class="slot" data-color="' + h.def.color + '" style="color:' + COLORS[h.def.color].css + '"></div>').join('');
+  updateTray();
+}
+function updateTray() {
+  for (const slot of el('slots').children) {
+    const color = slot.dataset.color;
+    const h = houses.find(x => x.def.color === color);
+    slot.className = 'slot' + (h.state === 'done' ? ' done'
+      : (carried.includes(color) || h.state === 'falling') ? ' carried' : '');
+  }
+}
+
+function rebuildCargo() {
+  const c = sleigh.cargo;
+  while (c.children.length) c.remove(c.children[0]);
+  carried.forEach((color, i) => {
+    const m = makePresentMesh(color, 0.95);
+    m.position.set(((i % 3) - 1) * 1.05, 0.5 + Math.floor(i / 3) * 1.0, 0);
+    m.rotation.y = i * 0.4;
+    c.add(m);
+  });
+}
+
+function updatePrompt() {
+  const h = houseUnderSleigh(DROP_R);
+  let text = '';
+  if (h) {
+    text = carried.includes(h.def.color)
+      ? 'Press SPACE to drop the ' + colorWord(h.def.color) + ' present!'
+      : 'This house wants the ' + colorWord(h.def.color) + ' present.';
+  }
+  if (el('prompt').innerHTML !== text) {
+    if (text.startsWith('Press')) sfxDing();   // a little "ding!" so kids notice it's time
+    el('prompt').innerHTML = text;
+  }
+}
+
+// What the compass points at: whichever is closest, a present still in the sky
+// or a house whose present you're carrying. If a tower stands in the way, the
+// arrow points at a spot beside the tower instead ("go around").
+// Kept separate from the drawing code so tests can follow the same arrow a kid does.
+function compassTarget() {
+  let best = null, bestD = Infinity;
+  for (const pr of presents) {
+    if (pr.collected || !pr.found) continue;   // in the storm, only presents Rudolph has found
+    const d = flatDist(player.pos, pr.group.position);
+    if (d < bestD) { bestD = d; best = { pos: pr.aimPos || pr.group.position, color: pr.def.color, kind: 'present' }; }
+  }
+  for (const h of houses) {
+    if (h.state !== 'waiting' || !carried.includes(h.def.color)) continue;
+    const d = flatDist(player.pos, h.chimneyPos);
+    if (d < bestD) { bestD = d; best = { pos: h.chimneyPos, color: h.def.color, kind: 'house' }; }
+  }
+  if (!best) return null;
+  best.dist = bestD;
+  best.aim = routeAround(player.pos, best.pos) || best.pos;
+  best.detour = best.aim !== best.pos;
+  return best;
+}
+
+// If a tower stands on the straight line from `from` to `to`, return a point
+// beside that tower to fly to first. Otherwise return null (the way is clear).
+function routeAround(from, to) {
+  const dx = to.x - from.x, dz = to.z - from.z, len = Math.hypot(dx, dz);
+  if (len < 1) return null;
+  const ux = dx / len, uz = dz / len;        // direction of the line
+  const px = -uz, pz = ux;                   // sideways from the line
+  let block = null;
+  for (const t of towers) {
+    const along = (t.x - from.x) * ux + (t.z - from.z) * uz;   // how far down the line the tower is
+    const side = (t.x - from.x) * px + (t.z - from.z) * pz;    // how far off the line, and which side
+    if (along < 0 || along > len || Math.abs(side) > t.r + 6) continue;
+    if (!block || along < block.along) block = { t, along, side };   // the nearest blocker matters first
+  }
+  if (!block) return null;
+  // Pass on the side the line already leans toward, with room for the reindeer.
+  const off = (block.side > 0 ? -1 : 1) * (block.t.r + 14);
+  return new THREE.Vector3(block.t.x + px * off, to.y, block.t.z + pz * off);
+}
+
+function updateCompass() {
+  const best = compassTarget();
+  // Searching: presents are left but none found yet (only happens in the storm).
+  // The arrow hides and Rudolph's red nose blinks in the dial instead.
+  const searching = !best && presents.some(pr => !pr.collected);
+  el('compass').style.visibility = (best || searching) ? 'visible' : 'hidden';
+  el('arrow').style.visibility = best ? 'visible' : 'hidden';
+  el('dialNose').style.display = searching ? 'block' : 'none';
+  if (searching) {
+    const text = "Turn around! Rudolph's nose will find a present.";
+    if (el('hint').innerHTML !== text) el('hint').innerHTML = text;
+    return;
+  }
+  if (!best) return;
+
+  // Turn the aim point's direction into an angle relative to where Santa faces.
+  const fwd = forwardOf(player.yaw);
+  const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+  const dx = best.aim.x - player.pos.x, dz = best.aim.z - player.pos.z;
+  const ang = Math.atan2(dx * right.x + dz * right.z, dx * fwd.x + dz * fwd.z);
+  el('arrow').style.transform = 'rotate(' + ang + 'rad)';
+  el('arrowFill').setAttribute('fill', COLORS[best.color].css);
+
+  let text = best.kind === 'present'
+    ? 'Find the ' + colorWord(best.color) + ' present'
+    : 'Take it to the ' + colorWord(best.color) + ' house';
+  if (best.detour) text = 'Go around the tower!';
+  else if (best.kind === 'present' && best.dist < 45) {
+    const dy = best.pos.y - player.pos.y;
+    if (dy > 4) text = 'Fly up!';
+    else if (dy < -4) text = 'Fly down!';
+  }
+  if (el('hint').innerHTML !== text) el('hint').innerHTML = text;
+}
+
+// A tower between the camera and the sleigh fades see-through, so it never
+// hides Santa. Fading is smooth, not a sudden blink.
+function fadeTowers(dt) {
+  const c = camera.position, p = player.pos;
+  const dx = p.x - c.x, dz = p.z - c.z, len = Math.hypot(dx, dz) || 1;
+  for (const t of towers) {
+    const along = Math.max(0, Math.min(len, ((t.x - c.x) * dx + (t.z - c.z) * dz) / len));
+    const qx = c.x + dx / len * along, qz = c.z + dz / len * along;
+    const blocking = Math.hypot(t.x - qx, t.z - qz) < t.r + 3;
+    const goal = blocking ? 0.22 : 1;
+    t.fade += (goal - t.fade) * Math.min(1, 6 * dt);
+    for (const m of t.mats) {
+      m.opacity = t.fade;
+      m.depthWrite = t.fade > 0.95;   // a see-through tower mustn't hide what's behind it
+    }
+  }
+}
+
+let toastTimer = null;
+function showToast(html) {
+  const t = el('toast');
+  t.innerHTML = html;
+  t.style.opacity = 1;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.opacity = 0; }, 2000);
+}
+
+function showTitle() {
+  el('card').innerHTML =
+    '<h1>Santa\'s Sky Delivery</h1>' +
+    '<p>Catch the glowing presents in the sky. Then drop each one down the chimney of the house with the same color lights.</p>' +
+    '<table>' +
+    '<tr><td>&larr; &rarr;</td><td>Steer left and right</td></tr>' +
+    '<tr><td>&uarr; &darr;</td><td>Fly higher and lower</td></tr>' +
+    '<tr><td>SPACE</td><td>Drop a present down the chimney</td></tr>' +
+    '<tr><td>N / M</td><td>Music / all sound on or off</td></tr>' +
+    '</table>' +
+    '<p>Follow the arrow at the bottom if you get lost.</p>' +
+    (unlocked > 0
+      ? '<p>Levels you\'ve reached (press a number to pick one):</p><table>' + levelList() + '</table>' +
+        '<div class="go">Press SPACE to play Level ' + (levelIndex + 1) + '</div>'
+      : '<div class="go">Press SPACE to start</div>');
+  el('overlay').style.display = 'flex';
+  overlayShownAt = clockT;
+}
+
+function formatTime(sec) {
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+// One row per level reached, with the best time if there is one.
+function levelList() {
+  let rows = '';
+  for (let i = 0; i <= unlocked; i++) {
+    const best = loadNumber('best.' + i, 0);
+    rows += '<tr><td>' + (i + 1) + '</td><td>' + LEVELS[i].name +
+      (best ? ' &middot; best ' + formatTime(best) : '') + '</td></tr>';
+  }
+  return rows;
+}
+
+function showWin() {
+  phase = 'won';
+  sfxWin();
+
+  // Best time for this level.
+  const best = loadNumber('best.' + levelIndex, 0);
+  const newBest = !best || elapsed < best;
+  if (newBest) saveNumber('best.' + levelIndex, Math.round(elapsed));
+  let timeLine = 'Time: <b>' + formatTime(elapsed) + '</b>';
+  if (best && newBest) timeLine += ' &middot; a new best!';
+  else if (best) timeLine += ' &middot; best ' + formatTime(best);
+
+  // Unlock the next level, if there is one.
+  const hasNext = levelIndex + 1 < LEVELS.length;
+  if (hasNext && unlocked < levelIndex + 1) {
+    unlocked = levelIndex + 1;
+    saveNumber('unlocked', unlocked);
+  }
+  nextLevel = hasNext ? levelIndex + 1 : 0;
+
+  el('card').innerHTML =
+    '<h1>Merry Christmas!</h1>' +
+    '<p>Every present in ' + LEVELS[levelIndex].name + ' made it down the right chimney.</p>' +
+    '<p>' + timeLine + '</p>' +
+    (hasNext
+      ? '<p>Next up: <b>Level ' + (nextLevel + 1) + ': ' + LEVELS[nextLevel].name + '</b></p>' +
+        '<div class="go">Press SPACE for the next level</div>'
+      : '<p>Santa delivered every present in all ' + LEVELS.length + ' levels. Christmas is saved, and the elves are having a party!</p>' +
+        '<p style="font-size:24px;color:#ffd54f"><b>The End</b></p>' +
+        '<div class="go">Press SPACE to play again from Level 1</div>') +
+    '<p style="font-size:15px;opacity:.75">Or press a number (1-' + (unlocked + 1) + ') to pick a level.</p>';
+  el('overlay').style.display = 'flex';
+  el('prompt').innerHTML = '';
+  overlayShownAt = clockT;
+}
+
+// ============================================================================
+// SOUND
+// Every sound is made in code with the Web Audio API, so there are no sound
+// files to load. Browsers block sound until the player presses a key, so
+// startAudio() runs on the first key press or click.
+//
+// Signal path:  sounds -> sfxGain ----\
+//               carols -> musicGain ---+-> masterGain -> speakers
+// Muting music turns down musicGain; muting everything turns down masterGain.
+// ============================================================================
+let audioCtx = null;
+let masterGain, sfxGain, musicGain, windGain, noiseBuffer;
+const prefs = { sound: loadPref('sound', true), music: loadPref('music', true) };
+
+// Remember the music/sound switches between visits. try/catch because some
+// browsers (private windows) refuse storage, and the game must still run.
+function loadPref(key, fallback) {
+  try {
+    const v = localStorage.getItem('santa.' + key);
+    return v === null ? fallback : v === '1';
+  } catch (e) { return fallback; }
+}
+function savePref(key, on) {
+  try { localStorage.setItem('santa.' + key, on ? '1' : '0'); } catch (e) { /* not saved; fine */ }
+}
+
+function makeGain(value, dest) {
+  const g = audioCtx.createGain();
+  g.gain.value = value;
+  g.connect(dest);
+  return g;
+}
+
+function startAudio() {
+  if (audioCtx) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;   // very old browser: the game just runs silent
+  audioCtx = new AC();
+  masterGain = makeGain(prefs.sound ? 1 : 0, audioCtx.destination);
+  sfxGain = makeGain(SFX_VOL, masterGain);
+  musicGain = makeGain(prefs.music ? MUSIC_VOL : 0, masterGain);
+
+  // Two seconds of random static. Filtered, it becomes wind, bells and thumps.
+  noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 2, audioCtx.sampleRate);
+  const data = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+
+  startWind();
+  musicStart = audioCtx.currentTime + 0.3;
+  setInterval(scheduleMusic, 25);
+}
+
+// One note. The volume jumps up fast and fades away, which is what makes it
+// sound plucked or struck instead of like a buzzing alarm.
+function tone(freq, when, dur, vol, type, dest, slideTo) {
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type || 'sine';
+  o.frequency.setValueAtTime(freq, when);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, when + dur);
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(vol, when + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  o.connect(g);
+  g.connect(dest || sfxGain);
+  o.start(when);
+  o.stop(when + dur + 0.05);
+}
+
+// A bell is a note plus quieter, shorter copies at 2x and 3x the pitch.
+// Those extra "overtones" are what make it ring like a music box.
+function bell(freq, when, dur, vol, dest) {
+  tone(freq, when, dur, vol, 'sine', dest);
+  tone(freq * 2, when, dur * 0.5, vol * 0.3, 'sine', dest);
+  tone(freq * 3, when, dur * 0.25, vol * 0.1, 'sine', dest);
+}
+
+function noiseBurst(when, dur, vol, filterType, freq, dest) {
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuffer;
+  const f = audioCtx.createBiquadFilter();
+  f.type = filterType;
+  f.frequency.value = freq;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol, when);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  src.connect(f); f.connect(g); g.connect(dest || sfxGain);
+  src.start(when, Math.random() * 1.5);
+  src.stop(when + dur + 0.05);
+}
+
+// Sleigh bells: a tiny hiss plus a few high random pings, all at once.
+// Only the carols use this now. On its own, while flying, it sounded like chirping birds.
+function sleighBells(when, vol, dest) {
+  noiseBurst(when, 0.09, vol, 'highpass', 7000, dest);
+  for (let i = 0; i < 3; i++) tone(2600 + Math.random() * 1800, when + i * 0.018, 0.12, vol * 0.5, 'sine', dest);
+}
+
+function startWind() {
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuffer;
+  src.loop = true;
+  const f = audioCtx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.frequency.value = 450;
+  f.Q.value = 0.6;
+  windGain = makeGain(0, sfxGain);
+  src.connect(f); f.connect(windGain);
+  src.start();
+}
+
+// Called every frame: soft wind that rises with speed.
+function updateAudio() {
+  if (!audioCtx) return;
+  const w = LEVELS[levelIndex].wind;
+  const windy = 1 + Math.hypot(w.x, w.z) / 8;   // louder on windy levels
+  const wind = (phase === 'play' ? 0.02 + 0.02 * (player.speed / SPEED) : 0.012) * windy;
+  windGain.gain.setTargetAtTime(wind, audioCtx.currentTime, 0.3);
+}
+
+// ---- Sound effects (each one is safe to call before audio has started) ----
+function sfxCatch() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  [1047, 1319, 1568, 2093].forEach((f, i) => bell(f, t + i * 0.07, 0.6, 0.2));   // C E G C, climbing
+}
+function sfxDing() {          // "Press SPACE" just appeared
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  bell(1568, t, 0.5, 0.14);
+  bell(2093, t + 0.09, 0.6, 0.1);
+}
+function sfxBoom() {          // a firework: a soft low boom, then crackles
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  noiseBurst(t, 0.7, 0.3, 'lowpass', 260);
+  for (let i = 0; i < 6; i++) noiseBurst(t + 0.25 + Math.random() * 0.5, 0.05, 0.08, 'highpass', 4000);
+}
+function sfxFound() {         // Rudolph spotted a present: a soft, twinkly "ooh"
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  bell(1319, t, 0.5, 0.12);
+  bell(1760, t + 0.08, 0.7, 0.12);
+  bell(2637, t + 0.16, 0.9, 0.07);
+}
+function sfxOops() {          // wrong house, or not over a house: gentle, never a buzzer
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  tone(523, t, 0.18, 0.12, 'triangle');
+  tone(392, t + 0.16, 0.3, 0.12, 'triangle');
+}
+function sfxDrop() {          // whistle as the present falls
+  if (!audioCtx) return;
+  tone(1400, audioCtx.currentTime, 0.85, 0.07, 'sine', sfxGain, 300);
+}
+function sfxDelivered() {     // thump at the bottom of the chimney, a happy jingle, Santa laughs
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  tone(120, t, 0.35, 0.5, 'sine', sfxGain, 50);
+  noiseBurst(t, 0.25, 0.25, 'lowpass', 500);
+  [784, 988, 1175, 1568].forEach((f, i) => bell(f, t + 0.15 + i * 0.1, 0.7, 0.18));
+}
+function sfxBoing() {         // a cartoon spring: a low note that wobbles fast, then settles
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  const wobble = audioCtx.createOscillator(), wobbleAmt = audioCtx.createGain();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(260, t);
+  o.frequency.exponentialRampToValueAtTime(140, t + 0.5);
+  wobble.frequency.value = 16;                     // 16 wobbles per second...
+  wobbleAmt.gain.setValueAtTime(70, t);            // ...swinging the pitch up and down by 70 Hz...
+  wobbleAmt.gain.exponentialRampToValueAtTime(1, t + 0.5);   // ...and calming down
+  wobble.connect(wobbleAmt);
+  wobbleAmt.connect(o.frequency);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+  o.connect(g); g.connect(sfxGain);
+  o.start(t); wobble.start(t);
+  o.stop(t + 0.6); wobble.stop(t + 0.6);
+}
+function sfxWin() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  [392, 494, 587, 784, 988, 1175, 1568].forEach((f, i) => bell(f, t + i * 0.09, 1.2, 0.18));
+  [784, 988, 1175].forEach(f => bell(f, t + 0.75, 2.0, 0.14));
+  // Turn the carols down for a moment so the fanfare stands out.
+  if (prefs.music) {
+    musicGain.gain.setTargetAtTime(MUSIC_VOL * 0.25, t, 0.1);
+    musicGain.gain.setTargetAtTime(MUSIC_VOL, t + 3, 0.6);
+  }
+}
+
+// ---- The music and sound switches ----
+function toggleSound() {
+  prefs.sound = !prefs.sound;
+  savePref('sound', prefs.sound);
+  if (audioCtx) masterGain.gain.setTargetAtTime(prefs.sound ? 1 : 0, audioCtx.currentTime, 0.05);
+  updateAudioButtons();
+}
+function toggleMusic() {
+  prefs.music = !prefs.music;
+  savePref('music', prefs.music);
+  if (audioCtx) musicGain.gain.setTargetAtTime(prefs.music ? MUSIC_VOL : 0, audioCtx.currentTime, 0.05);
+  updateAudioButtons();
+}
+function updateAudioButtons() {
+  el('musicBtn').innerHTML = 'Music <kbd>N</kbd>';
+  el('soundBtn').innerHTML = 'Sound <kbd>M</kbd>';
+  el('musicBtn').classList.toggle('off', !prefs.music);
+  el('soundBtn').classList.toggle('off', !prefs.sound);
+}
+el('musicBtn').addEventListener('click', () => { startAudio(); toggleMusic(); });
+el('soundBtn').addEventListener('click', () => { startAudio(); toggleSound(); });
+
+// ============================================================================
+// MUSIC: three public-domain carols, played on a music-box bell with a bass
+// line and sleigh bells.
+//
+// How a melody is written: "B4:1.5" means the note B in octave 4, held for 1.5
+// beats. No ":number" means 1 beat. "R" is a rest. "|" marks the end of a bar.
+// The code checks that every bar adds up to the right number of beats and
+// warns in the console if one doesn't, which catches typos.
+// `chords` gives one chord letter per bar; the bass line is built from it.
+// `pickup` is a lead-in note before the first full bar ("We" in "We wish you").
+// ============================================================================
+const SONGS = [
+  {
+    title: 'Jingle Bells', bpm: 160, beatsPerBar: 4, pickup: 0, times: 1, bells: 'every',
+    melody:
+      // Verse: "Dashing through the snow..."
+      'D4 B4 A4 G4 | D4:3 D4:.5 D4:.5 | D4 B4 A4 G4 | E4:4 | E4 C5 B4 A4 | F#4:4 | D5 D5 C5 A4 | B4:4 |' +
+      'D4 B4 A4 G4 | D4:4 | D4 B4 A4 G4 | E4:3 E4 | E4 C5 B4 A4 | D5 D5 D5 D5 | E5 D5 C5 A4 | G4:3 R |' +
+      // Chorus: "Jingle bells, jingle bells..."
+      'B4 B4 B4:2 | B4 B4 B4:2 | B4 D5 G4:1.5 A4:.5 | B4:4 | C5 C5 C5:1.5 C5:.5 | C5 B4 B4 B4:.5 B4:.5 | B4 A4 A4 B4 | A4:2 D5:2 |' +
+      'B4 B4 B4:2 | B4 B4 B4:2 | B4 D5 G4:1.5 A4:.5 | B4:4 | C5 C5 C5:1.5 C5:.5 | C5 B4 B4 B4:.5 B4:.5 | D5 D5 C5 A4 | G4:4',
+    chords: 'G G G C C D D G G G G C C D D G  G G G G C G A D  G G G G C G D G',
+  },
+  {
+    title: 'Deck the Halls', bpm: 120, beatsPerBar: 4, pickup: 0, times: 2, bells: 'offbeat',
+    melody:
+      'D5:1.5 C5:.5 B4 A4 | G4 A4 B4 G4 | A4:.5 B4:.5 C5:.5 A4:.5 B4:1.5 A4:.5 | G4 F#4 G4:2 |' +
+      'D5:1.5 C5:.5 B4 A4 | G4 A4 B4 G4 | A4:.5 B4:.5 C5:.5 A4:.5 B4:1.5 A4:.5 | G4 F#4 G4:2 |' +
+      'A4:1.5 B4:.5 C5 A4 | B4:1.5 C5:.5 D5 A4 | B4:.5 C#5:.5 D5 E5:.5 F#5:.5 G5 | F#5 E5 D5:2 |' +
+      'D5:1.5 C5:.5 B4 A4 | G4 A4 B4 G4 | E5:.5 E5:.5 E5:.5 E5:.5 D5:1.5 C5:.5 | B4 A4 G4:2',
+    chords: 'G G D G  G G D G  D G A D  G G C G',
+  },
+  {
+    title: 'We Wish You a Merry Christmas', bpm: 150, beatsPerBar: 3, pickup: 1, times: 2, bells: 'offbeat',
+    melody:
+      'D4 | G4 G4:.5 A4:.5 G4:.5 F#4:.5 | E4 E4 E4 | A4 A4:.5 B4:.5 A4:.5 G4:.5 | F#4 D4 D4 |' +
+      'B4 B4:.5 C5:.5 B4:.5 A4:.5 | G4 E4 D4:.5 D4:.5 | E4 A4 F#4 | G4:2',
+    chords: 'G C A D B E D G',
+  },
+];
+
+const NOTE_STEPS = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+function noteToMidi(n) {               // "F#4" -> 66 (MIDI numbers count piano keys; middle C is 60)
+  const m = n.match(/^([A-G])(#?)(\d)$/);
+  if (!m) { console.warn('Bad note: ' + n); return 60; }
+  return 12 * (Number(m[3]) + 1) + NOTE_STEPS[m[1]] + (m[2] ? 1 : 0);
+}
+function midiToFreq(m) { return 440 * Math.pow(2, (m - 69) / 12); }   // A above middle C = 440 Hz
+function bassMidi(letter) {            // chord letter -> a low note between E2 and D#3
+  let m = NOTE_STEPS[letter] + 36;
+  while (m < 40) m += 12;
+  return m;
+}
+
+// Turn one song's text into a list of timed events: { beat, part, freq, beats }.
+function compileSong(song) {
+  const bpb = song.beatsPerBar;
+  const bars = song.melody.split('|').map(s => s.trim().split(/\s+/));
+  const once = [];
+  let beat = 0;
+  bars.forEach((bar, i) => {
+    let barBeats = 0;
+    for (const token of bar) {
+      const [name, len] = token.split(':');
+      const beats = len ? parseFloat(len) : 1;
+      if (name !== 'R') once.push({ beat, part: 'melody', freq: midiToFreq(noteToMidi(name)), beats });
+      beat += beats;
+      barBeats += beats;
+    }
+    // With a pickup, the first bar is just the pickup and the last bar is short by the same amount.
+    let expect = bpb;
+    if (song.pickup && i === 0) expect = song.pickup;
+    else if (song.pickup && i === bars.length - 1) expect = bpb - song.pickup;
+    if (Math.abs(barBeats - expect) > 1e-6) {
+      console.warn(song.title + ': bar ' + (i + 1) + ' has ' + barBeats + ' beats, expected ' + expect);
+    }
+  });
+  const length = beat;
+
+  const chords = song.chords.trim().split(/\s+/);
+  const fullBars = song.pickup ? bars.length - 1 : bars.length;
+  if (chords.length !== fullBars) console.warn(song.title + ': ' + chords.length + ' chords for ' + fullBars + ' bars');
+  chords.forEach((letter, b) => {
+    const start = song.pickup + b * bpb;
+    const root = midiToFreq(bassMidi(letter)), fifth = midiToFreq(bassMidi(letter) + 7);
+    // 4/4: "boom - bah"   3/4 (a waltz): "boom - bah - bah"
+    const hits = bpb === 4 ? [[0, root, 2], [2, fifth, 2]] : [[0, root, 1], [1, fifth, 1], [2, fifth, 1]];
+    for (const [off, freq, beats] of hits) {
+      if (start + off < length) once.push({ beat: start + off, part: 'bass', freq, beats });
+    }
+  });
+
+  for (let b = 0; b < length; b++) {
+    const inBar = ((b - song.pickup) % bpb + bpb) % bpb;
+    if (song.bells === 'every' || inBar !== 0) once.push({ beat: b, part: 'bells' });
+  }
+
+  const events = [];
+  for (let k = 0; k < song.times; k++) once.forEach(e => events.push({ ...e, beat: e.beat + k * length }));
+  events.sort((a, b) => a.beat - b.beat);
+  return { title: song.title, spb: 60 / song.bpm, events, length: length * song.times };
+}
+const PLAYLIST = SONGS.map(compileSong);   // compiled at load, so rhythm warnings show up right away
+
+// The scheduler. Every 25ms it books any notes due in the next 0.2 seconds,
+// at exact times on the audio clock. Booking ahead keeps the rhythm steady
+// even when the game's frame rate stutters.
+let songIndex = 0, eventIndex = 0, musicStart = 0;
+function scheduleMusic() {
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime, horizon = now + 0.2;
+  for (;;) {
+    const song = PLAYLIST[songIndex];
+    if (eventIndex >= song.events.length) {
+      musicStart += (song.length + 2) * song.spb;   // two beats of quiet between carols
+      songIndex = (songIndex + 1) % PLAYLIST.length;
+      eventIndex = 0;
+      continue;
+    }
+    const ev = song.events[eventIndex];
+    const when = musicStart + ev.beat * song.spb;
+    if (when > horizon) break;
+    // Skip notes whose time already passed (after the tab was hidden, say), and
+    // don't bother making notes while the music is switched off.
+    if (when >= now - 0.05 && prefs.music) playEvent(ev, when, song.spb);
+    eventIndex++;
+  }
+}
+function playEvent(ev, when, spb) {
+  if (ev.part === 'melody') bell(ev.freq, when, Math.min(ev.beats * spb + 0.35, 1.5), 0.22, musicGain);
+  else if (ev.part === 'bass') tone(ev.freq, when, Math.min(ev.beats * spb, 1.2), 0.2, 'triangle', musicGain);
+  else sleighBells(when, 0.045, musicGain);
+}
+
+// ============================================================================
+// KEYBOARD
+// ============================================================================
+const KEYMAP = {
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+};
+window.addEventListener('keydown', e => {
+  startAudio();   // the first key press is what the browser needs before it allows sound
+  if (e.code === 'KeyM' && !e.repeat) toggleSound();
+  if (e.code === 'KeyN' && !e.repeat) toggleMusic();
+  if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
+
+  // Number keys pick a level on the title and win screens (only levels already reached).
+  const digit = e.code.match(/^(Digit|Numpad)([1-9])$/);
+  if (digit && phase !== 'play' && !e.repeat) {
+    const i = Number(digit[2]) - 1;
+    if (i <= unlocked) startGame(i);
+  }
+
+  if (e.code === 'Space' || e.code === 'Enter') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (phase === 'play') { if (e.code === 'Space') tryDrop(); }
+    else startGame(phase === 'won' ? nextLevel : levelIndex);
+  }
+});
+window.addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });   // no stuck keys after alt-tab
+
+// ============================================================================
+// MAIN LOOP
+// update() moves the game forward by dt seconds. Keeping it separate from
+// drawing means a test can call update(1/60) thousands of times very quickly.
+// ============================================================================
+function update(dt) {
+  clockT += dt;
+  if (phase === 'play') {
+    elapsed += dt;
+    flySleigh(dt, false);
+    spotPresents(dt);
+    checkPickups();
+    updatePrompt();
+    updateCompass();
+  } else {
+    flySleigh(dt, true);   // gentle circling behind the title and win screens
+  }
+  animateTeam();
+  animateHat(dt);
+  animateScenery();
+  updateFalling(dt);
+  updateBursts(dt);
+  updateFireworks(dt);
+  updateCamera(dt);
+  fadeTowers(dt);
+  bounceCooldown -= dt;
+  updateSnow(dt);
+  updateAudio();
+}
+
+levelIndex = unlocked;   // the title screen shows the furthest level reached
+buildLevel(levelIndex);
+resetPlayer();
+snapCamera();
+el('levelName').textContent = 'Level ' + (levelIndex + 1) + ': ' + LEVELS[levelIndex].name;
+el('compass').style.visibility = 'hidden';
+updateAudioButtons();
+showTitle();
+
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);   // cap dt so a lag spike can't teleport Santa
+  lastFrame = now;
+  update(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
